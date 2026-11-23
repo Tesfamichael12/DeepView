@@ -1,0 +1,667 @@
+// Side panel controller: owns the Gemini Live session, the microphone and
+// speaker, the screenshot stream, and the UI for transcripts and approvals.
+
+import { LiveClient } from './lib/live-client.js';
+import { MicCapture, PcmPlayer, base64ToBuffer, bufferToBase64 } from './lib/audio.js';
+import { Vision } from './lib/vision.js';
+import { TOOL_DECLARATIONS, ToolRunner, describeCall, hostOf, isBlockedHost, isRestrictedUrl } from './lib/tools.js';
+import { thinkingLevelFor, thinkingSupport, toolBehavior } from './lib/models.js';
+import { SYSTEM_INSTRUCTION } from './lib/prompt.js';
+
+const $ = (id) => document.getElementById(id);
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+const clip = (s, n) => (s.length > n ? s.slice(0, n - 1) + '…' : s);
+
+// The theme is mirrored in localStorage so it can be applied before the first
+// paint; chrome.storage is asynchronous and would flash the wrong colours.
+const THEME_KEY = 'deepview-theme';
+function applyTheme(theme) {
+  if (theme === 'light' || theme === 'dark') {
+    document.documentElement.dataset.theme = theme;
+    localStorage.setItem(THEME_KEY, theme);
+  } else {
+    delete document.documentElement.dataset.theme;
+    localStorage.removeItem(THEME_KEY);
+  }
+}
+applyTheme(localStorage.getItem(THEME_KEY));
+
+const DEFAULTS = {
+  apiKey: '',
+  model: 'gemini-3.8-live',
+  thinkingLevel: '', // '' means the model's default; see lib/models.js
+  voice: 'Puck',
+  mode: 'ask',
+  confirmRisky: false, // in Auto mode, still ask before risky actions
+  blocklist: [],
+  vision: true,
+  frameIntervalMs: 2000,
+  theme: 'system',
+  endpoint: '', // override of the Live API URL; empty means Google's endpoint
+};
+
+function modeHint() {
+  const { mode, confirmRisky } = state.settings;
+  if (mode === 'observe') return 'Reads, explains and points. Never clicks, types or navigates.';
+  if (mode === 'ask') return 'Asks before it acts. Allow a whole site to stop the questions there.';
+  return confirmRisky
+    ? 'Acts without asking, except before payments, passwords, sending and deleting.'
+    : 'Acts without asking. Switch to Ask on sites you do not fully trust.';
+}
+
+const state = {
+  settings: { ...DEFAULTS },
+  client: null,
+  mic: null,
+  active: false,
+  connecting: false,
+  reconnecting: false,
+  micMuted: false,
+  playing: false,
+  working: 0,
+  approvals: 0,
+  resumeHandle: null,
+  error: '',
+};
+
+const pending = new Map(); // tool call id -> AbortController
+const bubbles = { user: null, ai: null }; // transcript bubbles still being written
+let toolQueue = Promise.resolve();
+
+// ---- which tab DeepView works on --------------------------------------
+// Normally the active tab of the window this panel is docked in. "?tab=<id>"
+// pins a tab instead, which is how the automated tests drive the panel.
+const pinnedTabId = Number(new URLSearchParams(location.search).get('tab')) || null;
+let panelWindowId = null;
+
+async function resolveTab() {
+  if (pinnedTabId) return chrome.tabs.get(pinnedTabId).catch(() => null);
+  if (panelWindowId === null) panelWindowId = (await chrome.windows.getCurrent()).id;
+  const [tab] = await chrome.tabs.query({ active: true, windowId: panelWindowId });
+  return tab || null;
+}
+
+const player = new PcmPlayer({
+  onStateChange: (playing) => {
+    state.playing = playing;
+    renderStatus();
+  },
+});
+
+const vision = new Vision({
+  resolveTab,
+  getBlocklist: () => state.settings.blocklist,
+  onFrame: (base64) => state.client?.sendVideoFrame(base64),
+  onPreview: renderPreview,
+});
+
+const runner = new ToolRunner({
+  resolveTab,
+  getSettings: () => state.settings,
+  requestApproval,
+  onPageChanged: () => vision.capture(),
+});
+
+// ---- conversation log -------------------------------------------------
+const log = $('log');
+
+function el(tag, className, text) {
+  const node = document.createElement(tag);
+  if (className) node.className = className;
+  if (text != null) node.textContent = text;
+  return node;
+}
+
+function nearBottom() {
+  return log.scrollHeight - log.scrollTop - log.clientHeight < 90;
+}
+
+// Keep the newest entry in view when the log itself is resized (for example
+// when the screenshot preview is opened), unless the user scrolled up.
+let followLog = true;
+log.addEventListener('scroll', () => (followLog = nearBottom()));
+new ResizeObserver(() => {
+  if (followLog) log.scrollTop = log.scrollHeight;
+}).observe(log);
+
+function append(node, before = null) {
+  $('emptyState')?.remove();
+  const stick = nearBottom();
+  log.insertBefore(node, before);
+  if (stick) log.scrollTop = log.scrollHeight;
+  return node;
+}
+
+function addMessage(role, text, before = null) {
+  const node = el('div', `msg ${role}`);
+  node.append(el('div', 'text', text));
+  return append(node, before);
+}
+
+function addNote(text, { tone, action } = {}) {
+  const node = el('div', 'note', text);
+  if (tone) node.dataset.tone = tone;
+  if (action) {
+    const button = el('button', '', action.label);
+    button.type = 'button';
+    button.addEventListener('click', action.run);
+    node.append(button);
+  }
+  return append(node);
+}
+
+// Transcripts arrive as small chunks. The user's words can show up after the
+// reply has already started, so a late user bubble is placed above the reply;
+// user words arriving well into a reply are a new utterance (an interruption).
+function appendTranscript(role, text) {
+  const now = performance.now();
+  if (role === 'user' && bubbles.ai && now - bubbles.ai.startedAt > 1500) closeBubbles();
+  let bubble = bubbles[role];
+  if (!bubble) {
+    const before = role === 'user' && bubbles.ai ? bubbles.ai.node : null;
+    bubble = bubbles[role] = { node: addMessage(role, '', before), startedAt: now, text: '' };
+  }
+  const stick = nearBottom();
+  bubble.text += text;
+  bubble.node.lastChild.textContent = bubble.text;
+  if (stick) log.scrollTop = log.scrollHeight;
+}
+
+function closeBubbles() {
+  bubbles.user = bubbles.ai = null;
+}
+
+function addToolCard(label) {
+  closeBubbles();
+  const row = el('div', 'tool');
+  row.dataset.state = 'running';
+  const mark = el('span', 'mark-cell');
+  const text = el('span', 'label', label);
+  row.append(mark, text);
+  append(row);
+  const finish = (stateName, symbol, message) => {
+    row.dataset.state = stateName;
+    mark.textContent = symbol;
+    if (message) row.append(el('span', 'error', clip(message, 220)));
+  };
+  return {
+    setLabel: (value) => (text.textContent = value),
+    done: () => finish('done', '✓'),
+    fail: (message) => finish('failed', '✕', message),
+    cancel: () => finish('failed', '–', 'Cancelled'),
+  };
+}
+
+// Shown by the tool runner before an action that needs the user's say-so.
+// Approval is only ever a click here, never the model and never voice.
+function requestApproval(request, signal) {
+  return new Promise((resolve, reject) => {
+    closeBubbles();
+    const card = el('div', 'approval');
+    card.append(
+      el('div', 'asks', `DeepView wants to act on ${request.domain || 'this page'}`),
+      el('div', 'what', request.title)
+    );
+    if (request.detail?.length) {
+      const list = el('ul');
+      for (const line of request.detail) list.append(el('li', '', line));
+      card.append(list);
+    }
+    if (request.risk) card.append(el('div', 'risk', request.risk));
+
+    const buttons = el('div', 'buttons');
+    const settle = (choice, outcome) => {
+      signal?.removeEventListener('abort', onAbort);
+      buttons.remove();
+      card.dataset.closed = '';
+      card.append(el('div', 'hint', outcome));
+      state.approvals--;
+      renderStatus();
+      if (choice) resolve(choice);
+      else reject(new DOMException('Cancelled', 'AbortError'));
+    };
+    const onAbort = () => settle(null, 'Cancelled');
+    const addButton = (label, className, choice, outcome) => {
+      const button = el('button', className, label);
+      button.type = 'button';
+      button.addEventListener('click', () => settle(choice, outcome));
+      buttons.append(button);
+    };
+    addButton(request.risk ? 'Allow once' : 'Allow', 'allow', 'once', 'Allowed');
+    if (request.canAllowSite && request.domain) {
+      addButton(`Always on ${request.domain}`, '', 'site', `Allowed on ${request.domain} until this panel closes`);
+    }
+    addButton('Deny', '', 'deny', 'Denied');
+    card.append(buttons);
+
+    state.approvals++;
+    renderStatus();
+    append(card);
+    log.scrollTop = log.scrollHeight;
+    player.chime();
+    if (signal?.aborted) onAbort();
+    else signal?.addEventListener('abort', onAbort, { once: true });
+  });
+}
+
+// ---- status, tab, preview ---------------------------------------------
+function renderStatus() {
+  let key = 'idle';
+  let text = 'Ready when you are';
+  if (state.connecting) [key, text] = ['connecting', 'Connecting…'];
+  else if (state.reconnecting) [key, text] = ['connecting', 'Reconnecting…'];
+  else if (!state.active) {
+    if (state.error) [key, text] = ['error', state.error];
+  } else if (state.approvals) [key, text] = ['waiting', 'Waiting for your approval'];
+  else if (state.working) [key, text] = ['working', 'Working on the page'];
+  else if (state.playing) [key, text] = ['speaking', 'Speaking'];
+  else if (!state.mic) [key, text] = ['listening', 'Connected. Type a message'];
+  else if (state.micMuted) [key, text] = ['listening', 'Microphone muted'];
+  else [key, text] = ['listening', 'Listening'];
+
+  $('mark').dataset.state = key;
+  $('statusText').textContent = text;
+  $('statusText').title = text;
+
+  const sessionBtn = $('sessionBtn');
+  $('sessionLabel').textContent = state.connecting ? 'Connecting…' : state.active ? 'Stop' : 'Start';
+  sessionBtn.dataset.live = String(state.active);
+  sessionBtn.disabled = state.connecting;
+  $('micBtn').setAttribute('aria-pressed', String(!state.micMuted));
+  $('visionBtn').setAttribute('aria-pressed', String(state.settings.vision));
+  if (!state.mic || state.micMuted) setLevel(0);
+}
+
+// Drives the logo's pupil and the ring inside the microphone button.
+function setLevel(level) {
+  document.body.style.setProperty('--level', Math.min(1, level * 6).toFixed(2));
+}
+
+function renderModes() {
+  for (const button of document.querySelectorAll('.modes button')) {
+    button.setAttribute('aria-checked', String(button.dataset.mode === state.settings.mode));
+  }
+  $('modeHint').textContent = modeHint();
+}
+
+async function refreshTab() {
+  const tab = await resolveTab().catch(() => null);
+  const icon = $('tabIcon');
+  if (!tab) {
+    $('tabTitle').textContent = 'No tab';
+    $('tabHost').textContent = '';
+    icon.hidden = true;
+    return;
+  }
+  const host = hostOf(tab.url);
+  $('tabTitle').textContent = tab.title || tab.url || 'Untitled';
+  let suffix = host;
+  if (isRestrictedUrl(tab.url)) suffix = 'cannot be read';
+  else if (isBlockedHost(host, state.settings.blocklist)) suffix = 'blocked by you';
+  $('tabHost').textContent = suffix;
+  if (tab.favIconUrl && /^(https?|data):/.test(tab.favIconUrl)) {
+    icon.src = tab.favIconUrl;
+    icon.hidden = false;
+  } else {
+    icon.hidden = true;
+  }
+}
+
+function renderPreview(dataUrl, kind) {
+  const image = $('previewImg');
+  const notes = {
+    live: 'This is the latest screenshot sent to Gemini.',
+    blocked: 'Screenshots are paused: this site is on your blocked list.',
+    unavailable: 'This page cannot be captured (browser-internal page).',
+    off: 'Screen sharing is off. DeepView can still read the page structure when it needs to.',
+    idle: 'Nothing is shared until you start a session.',
+  };
+  if (dataUrl) image.src = dataUrl;
+  else image.removeAttribute('src');
+  image.hidden = !dataUrl;
+  $('previewNote').textContent = notes[kind] || notes.idle;
+}
+
+// ---- session ----------------------------------------------------------
+const liveHandlers = {
+  onAudio: (base64, mimeType) => {
+    const rate = Number(/rate=(\d+)/.exec(mimeType)?.[1]) || 24000;
+    player.play(base64ToBuffer(base64), rate);
+  },
+  onInterrupted: () => {
+    player.flush();
+    bubbles.ai = null;
+  },
+  onInputTranscript: (text) => appendTranscript('user', text),
+  onOutputTranscript: (text) => appendTranscript('ai', text),
+  onTurnComplete: closeBubbles,
+  onToolCall: (calls) => {
+    toolQueue = toolQueue.then(() => handleToolCalls(calls)).catch((error) => console.error('[DeepView]', error));
+  },
+  onToolCallCancellation: (ids) => ids.forEach((id) => pending.get(id)?.abort()),
+  onResumeHandle: (handle) => (state.resumeHandle = handle),
+  onGoAway: () => reconnect('The server asked to refresh the connection.'),
+  onClose: ({ reason }) => {
+    if (state.active) reconnect(reason);
+  },
+};
+
+async function connect() {
+  const { apiKey, model, voice, endpoint, thinkingLevel } = state.settings;
+  const behavior = toolBehavior(model);
+  const tools = behavior
+    ? TOOL_DECLARATIONS.map((declaration) => ({ ...declaration, behavior }))
+    : TOOL_DECLARATIONS;
+  const client = new LiveClient(
+    {
+      apiKey,
+      model,
+      voice,
+      thinkingLevel: thinkingLevelFor(model, thinkingLevel),
+      endpoint: endpoint || undefined,
+      systemInstruction: SYSTEM_INSTRUCTION,
+      tools,
+      resumeHandle: state.resumeHandle,
+    },
+    liveHandlers
+  );
+  await client.connect();
+  state.client = client;
+}
+
+async function startSession() {
+  if (state.active || state.connecting) return;
+  if (!state.settings.apiKey) return openSettings('Add your Gemini API key to start a session.');
+  state.connecting = true;
+  state.error = '';
+  state.resumeHandle = null;
+  renderStatus();
+  player.prepare(); // still inside the click, so audio is allowed to start
+  try {
+    await connect();
+    state.active = true;
+  } catch (error) {
+    state.error = `Could not start: ${error.message}`;
+    addNote(state.error, { tone: 'error' });
+  } finally {
+    state.connecting = false;
+    renderStatus();
+  }
+  if (!state.active) return;
+  if (state.settings.vision) vision.start(state.settings.frameIntervalMs);
+  else renderPreview(null, 'off');
+  await startMic();
+}
+
+function stopSession() {
+  state.active = false;
+  state.reconnecting = false;
+  for (const controller of pending.values()) controller.abort();
+  vision.stop();
+  state.mic?.stop();
+  state.mic = null;
+  state.client?.close();
+  state.client = null;
+  player.flush();
+  closeBubbles();
+  state.playing = false;
+  renderPreview(null, 'idle');
+  renderStatus();
+}
+
+// The server ends connections periodically. Reconnect with the resumption
+// handle so the conversation carries on where it was.
+async function reconnect(reason) {
+  if (state.reconnecting || !state.active) return;
+  state.reconnecting = true;
+  renderStatus();
+  state.client?.close();
+  state.client = null;
+  for (const controller of pending.values()) controller.abort();
+  player.flush();
+
+  let lastError = reason;
+  for (let attempt = 1; attempt <= 3 && state.active; attempt++) {
+    try {
+      await connect();
+      state.reconnecting = false;
+      renderStatus();
+      return;
+    } catch (error) {
+      lastError = error.message;
+      state.resumeHandle = null; // an expired handle must not block a fresh start
+      await sleep(700 * attempt);
+    }
+  }
+  if (!state.active) return;
+  stopSession();
+  state.error = `Disconnected: ${lastError}`;
+  addNote(state.error, { tone: 'error' });
+  renderStatus();
+}
+
+async function startMic() {
+  const mic = new MicCapture({
+    onChunk: (pcm, rate) => state.client?.sendAudio(bufferToBase64(pcm), rate),
+    onLevel: setLevel,
+  });
+  try {
+    await mic.start();
+  } catch (error) {
+    mic.stop();
+    return micFailed(error);
+  }
+  if (!state.active) return mic.stop();
+  state.mic = mic;
+  mic.setMuted(state.micMuted);
+  renderStatus();
+}
+
+async function micFailed(error) {
+  renderStatus();
+  if (error.name !== 'NotAllowedError' && error.name !== 'SecurityError') {
+    addNote(`No microphone is available (${error.message}). You can still type.`);
+    return;
+  }
+  const openPermissionPage = () => chrome.tabs.create({ url: chrome.runtime.getURL('permission.html') });
+  const status = await navigator.permissions.query({ name: 'microphone' }).catch(() => null);
+  addNote('DeepView needs microphone access to hear you. Until then you can type.', {
+    action: { label: 'Allow microphone', run: openPermissionPage },
+  });
+  // A side panel cannot show the permission prompt itself; a normal tab can.
+  if (status?.state === 'prompt') openPermissionPage();
+}
+
+async function handleToolCalls(calls) {
+  const client = state.client;
+  for (const call of calls) {
+    const controller = new AbortController();
+    pending.set(call.id, controller);
+    const card = addToolCard(describeCall(call.name, call.args));
+    state.working++;
+    renderStatus();
+    try {
+      const response = await runner.run(call.name, call.args, {
+        signal: controller.signal,
+        onStatus: card.setLabel,
+      });
+      if (response.error) card.fail(response.error);
+      else card.done();
+      // Answer each call as soon as it finishes: a model that runs tools
+      // asynchronously keeps going in the meantime and wants results early.
+      if (client && state.client === client) {
+        client.sendToolResponses([{ id: call.id, name: call.name, response }]);
+      }
+    } catch {
+      card.cancel(); // cancelled by the model, the user's interruption, or Stop
+    } finally {
+      pending.delete(call.id);
+      state.working--;
+      renderStatus();
+    }
+  }
+}
+
+async function sendUserText(text) {
+  if (!state.active) await startSession();
+  if (!state.active || !state.client) return false;
+  closeBubbles();
+  addMessage('user', text);
+  log.scrollTop = log.scrollHeight;
+  player.flush();
+  state.client.sendText(text);
+  return true;
+}
+
+// ---- settings ---------------------------------------------------------
+const KNOWN_MODELS = [...$('model').options].map((option) => option.value).filter((value) => value !== 'custom');
+
+function chosenModel() {
+  return $('model').value === 'custom' ? $('customModel').value.trim() : $('model').value;
+}
+
+// Extended Thinking must be given a level, plain 3.8 Live must not be.
+function syncThinkingRow() {
+  const support = thinkingSupport(chosenModel());
+  $('thinkingRow').hidden = support === 'none';
+  $('thinkingDefault').hidden = $('thinkingDefault').disabled = support === 'required';
+  if (support === 'required' && !$('thinking').value) $('thinking').value = 'low';
+}
+
+function openSettings(notice = '') {
+  const s = state.settings;
+  $('apiKey').value = s.apiKey;
+  const known = KNOWN_MODELS.includes(s.model);
+  $('model').value = known ? s.model : 'custom';
+  $('customModel').value = known ? '' : s.model;
+  $('customModel').hidden = known;
+  $('thinking').value = s.thinkingLevel;
+  syncThinkingRow();
+  $('voice').value = s.voice;
+  $('frameInterval').value = String(s.frameIntervalMs);
+  $('theme').value = s.theme;
+  $('confirmRisky').checked = s.confirmRisky;
+  $('blocklist').value = s.blocklist.join('\n');
+  $('settingsNotice').textContent = notice;
+  $('settingsNotice').hidden = !notice;
+  if (!$('settings').open) $('settings').showModal();
+}
+
+function parseBlocklist(text) {
+  const hosts = text
+    .split(/[\n,]+/)
+    .map((line) => line.trim().toLowerCase().replace(/^https?:\/\//, '').replace(/[/:?#].*$/, '').replace(/^www\./, ''))
+    .filter(Boolean);
+  return [...new Set(hosts)];
+}
+
+async function saveSettings(patch) {
+  Object.assign(state.settings, patch);
+  await chrome.storage.local.set(patch);
+}
+
+async function onSettingsSubmit() {
+  const before = { ...state.settings };
+  await saveSettings({
+    apiKey: $('apiKey').value.trim(),
+    model: chosenModel() || DEFAULTS.model,
+    thinkingLevel: $('thinking').value,
+    voice: $('voice').value,
+    frameIntervalMs: Number($('frameInterval').value) || DEFAULTS.frameIntervalMs,
+    theme: $('theme').value,
+    confirmRisky: $('confirmRisky').checked,
+    blocklist: parseBlocklist($('blocklist').value),
+  });
+  applyTheme(state.settings.theme);
+  renderModes();
+  refreshTab();
+  if (!state.active) return;
+  const s = state.settings;
+  if (s.vision && s.frameIntervalMs !== before.frameIntervalMs) vision.start(s.frameIntervalMs);
+  const sessionSettings = ['apiKey', 'model', 'thinkingLevel', 'voice'];
+  if (sessionSettings.some((key) => s[key] !== before[key])) {
+    addNote('The new key, model, thinking depth or voice applies the next time you start a session.');
+  }
+}
+
+// ---- wiring -----------------------------------------------------------
+function wire() {
+  $('sessionBtn').addEventListener('click', () => (state.active ? stopSession() : startSession()));
+
+  $('micBtn').addEventListener('click', () => {
+    state.micMuted = !state.micMuted;
+    state.mic?.setMuted(state.micMuted);
+    if (state.micMuted) state.client?.sendAudioStreamEnd();
+    renderStatus();
+  });
+
+  $('visionBtn').addEventListener('click', async () => {
+    await saveSettings({ vision: !state.settings.vision });
+    if (state.active) {
+      if (state.settings.vision) vision.start(state.settings.frameIntervalMs);
+      else {
+        vision.stop();
+        renderPreview(null, 'off');
+      }
+    }
+    renderStatus();
+  });
+
+  for (const button of document.querySelectorAll('.modes button')) {
+    button.addEventListener('click', async () => {
+      await saveSettings({ mode: button.dataset.mode });
+      renderModes();
+    });
+  }
+
+  $('textForm').addEventListener('submit', async (event) => {
+    event.preventDefault();
+    const input = $('textInput');
+    const text = input.value.trim();
+    if (text && (await sendUserText(text))) input.value = '';
+  });
+
+  for (const chip of document.querySelectorAll('.chip')) {
+    chip.addEventListener('click', () => sendUserText(chip.dataset.prompt));
+  }
+
+  $('settingsBtn').addEventListener('click', () => openSettings());
+  $('settingsCancel').addEventListener('click', () => $('settings').close());
+  $('settingsForm').addEventListener('submit', onSettingsSubmit);
+  $('model').addEventListener('change', () => {
+    $('customModel').hidden = $('model').value !== 'custom';
+    syncThinkingRow();
+  });
+  $('customModel').addEventListener('input', syncThinkingRow);
+  $('tabIcon').addEventListener('error', () => ($('tabIcon').hidden = true));
+
+  chrome.tabs.onActivated.addListener(() => {
+    refreshTab();
+    vision.capture();
+  });
+  chrome.tabs.onUpdated.addListener((tabId, change) => {
+    if (change.status === 'complete' || change.title || change.url) refreshTab();
+    if (change.status === 'complete') vision.capture();
+  });
+  chrome.runtime.onMessage.addListener((message) => {
+    if (message?.type === 'deepview:mic-granted' && state.active && !state.mic) startMic();
+  });
+  window.addEventListener('pagehide', stopSession);
+}
+
+async function init() {
+  const stored = await chrome.storage.local.get(Object.keys(DEFAULTS));
+  state.settings = { ...DEFAULTS, ...stored };
+  if (!['observe', 'ask', 'auto'].includes(state.settings.mode)) state.settings.mode = DEFAULTS.mode;
+  applyTheme(state.settings.theme);
+  wire();
+  renderModes();
+  renderStatus();
+  refreshTab();
+  if (!state.settings.apiKey) openSettings('Add your Gemini API key to get started.');
+}
+
+// Handle for debugging from the panel's DevTools console, and for the tests.
+globalThis.deepview = { state, runner, vision };
+
+init();

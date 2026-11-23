@@ -1,0 +1,151 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="color-scheme" content="light dark">
+  <title>DeepView</title>
+  <link rel="stylesheet" href="sidepanel.css">
+</head>
+<body>
+  <header class="top">
+    <!-- The logo doubles as the status light: its pupil reacts to the session. -->
+    <div class="mark" id="mark" data-state="idle" aria-hidden="true">
+      <svg viewBox="0 0 128 128">
+        <path class="glyph" d="M41 35h17a29 29 0 0 1 0 58H41z"/>
+        <circle class="pupil" cx="63" cy="64" r="11"/>
+      </svg>
+    </div>
+    <div class="top-text">
+      <p id="statusText" class="status" role="status">Ready when you are</p>
+      <p class="tab">
+        <img id="tabIcon" alt="" hidden>
+        <span id="tabTitle">No tab</span>
+        <span id="tabHost"></span>
+      </p>
+    </div>
+    <button id="settingsBtn" class="icon-btn ghost" type="button" aria-label="Settings" title="Settings">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/></svg>
+    </button>
+  </header>
+
+  <section class="context" aria-label="What DeepView may do">
+    <div class="modes" role="radiogroup" aria-label="What DeepView may do on pages">
+      <button type="button" role="radio" data-mode="observe" aria-checked="false">Observe</button>
+      <button type="button" role="radio" data-mode="ask" aria-checked="false">Ask</button>
+      <button type="button" role="radio" data-mode="auto" aria-checked="false">Auto</button>
+    </div>
+    <p class="hint" id="modeHint"></p>
+
+    <details class="preview" id="previewBox">
+      <summary>What DeepView sees</summary>
+      <img id="previewImg" alt="Latest screenshot sent to the assistant" hidden>
+      <p class="hint" id="previewNote">Nothing is shared until you start a session.</p>
+    </details>
+  </section>
+
+  <main id="log" class="log" aria-live="polite">
+    <div class="empty" id="emptyState">
+      <h2>Talk to your browser</h2>
+      <p>DeepView sees the tab you are on, reads its structure, and can act on it for you.</p>
+      <div class="chips">
+        <button type="button" class="chip" data-prompt="What is this page about?">What is this page about?</button>
+        <button type="button" class="chip" data-prompt="Summarise this page in three sentences.">Summarise this page</button>
+        <button type="button" class="chip" data-prompt="Show me the most important things I can do on this page.">Show me around</button>
+        <button type="button" class="chip" data-prompt="Help me fill in the form on this page.">Help me fill this form</button>
+      </div>
+    </div>
+  </main>
+
+  <footer class="composer">
+    <form id="textForm" class="field">
+      <input id="textInput" type="text" autocomplete="off" placeholder="Type a message" aria-label="Message">
+      <button class="send" type="submit" aria-label="Send" title="Send">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5M5 12l7-7 7 7"/></svg>
+      </button>
+    </form>
+    <div class="controls">
+      <button id="micBtn" class="icon-btn toggle" type="button" aria-pressed="true" aria-label="Microphone" title="Mute or unmute the microphone">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="3" width="6" height="12" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg>
+      </button>
+      <button id="visionBtn" class="icon-btn toggle" type="button" aria-pressed="true" aria-label="Screen sharing" title="Share or stop sharing screenshots of the tab">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg>
+      </button>
+      <button id="sessionBtn" class="primary" type="button" data-live="false">
+        <span class="pip" aria-hidden="true"></span>
+        <span id="sessionLabel">Start</span>
+      </button>
+    </div>
+  </footer>
+
+  <dialog id="settings" aria-labelledby="settingsTitle">
+    <form id="settingsForm" method="dialog">
+      <h2 id="settingsTitle">Settings</h2>
+      <p class="hint" id="settingsNotice" hidden></p>
+
+      <label for="apiKey">Gemini API key</label>
+      <input id="apiKey" type="password" autocomplete="off" spellcheck="false" placeholder="Paste your key">
+      <p class="hint">Stored only in this browser profile. Create one at <a href="https://aistudio.google.com/apikey" target="_blank" rel="noreferrer">aistudio.google.com/apikey</a>.</p>
+
+      <label for="model">Model</label>
+      <select id="model">
+        <option value="gemini-3.8-live">Gemini 3.8 Live (recommended)</option>
+        <option value="gemini-3.8-live-extended-thinking">Gemini 3.8 Live Extended Thinking</option>
+        <option value="gemini-3.1-flash-live-preview">Gemini 3.1 Flash Live (legacy)</option>
+        <option value="gemini-2.5-flash-native-audio-preview-12-2025">Gemini 2.5 Flash Native Audio</option>
+        <option value="custom">Other…</option>
+      </select>
+      <input id="customModel" type="text" autocomplete="off" spellcheck="false" placeholder="Model ID" aria-label="Custom model ID" hidden>
+
+      <div class="row" id="thinkingRow" hidden>
+        <label for="thinking">Thinking depth</label>
+        <select id="thinking">
+          <option value="" id="thinkingDefault">Model default</option>
+          <option value="low">Low: fastest replies</option>
+          <option value="medium">Medium</option>
+          <option value="high">High: most careful, slowest</option>
+        </select>
+        <p class="hint">How much the model reasons before it answers.</p>
+      </div>
+
+      <label for="voice">Voice</label>
+      <select id="voice">
+        <option>Puck</option><option>Charon</option><option>Kore</option><option>Fenrir</option>
+        <option>Aoede</option><option>Leda</option><option>Orus</option><option>Zephyr</option>
+      </select>
+
+      <label for="frameInterval">Screenshot rate</label>
+      <select id="frameInterval">
+        <option value="1000">Up to one per second</option>
+        <option value="2000">Up to one every 2 seconds</option>
+        <option value="5000">Up to one every 5 seconds</option>
+      </select>
+      <p class="hint">A screenshot is sent only when the page looks different from the last one.</p>
+
+      <label for="theme">Appearance</label>
+      <select id="theme">
+        <option value="system">Match the system</option>
+        <option value="light">Light</option>
+        <option value="dark">Dark</option>
+      </select>
+
+      <label class="check" for="confirmRisky">
+        <input id="confirmRisky" type="checkbox">
+        <span>In Auto mode, still ask before risky actions
+          <span class="hint">Payments, passwords, sending, deleting. Off means Auto never asks.</span>
+        </span>
+      </label>
+
+      <label for="blocklist">Sites DeepView must never read or touch</label>
+      <textarea id="blocklist" rows="3" spellcheck="false" placeholder="mybank.com&#10;mail.example.com"></textarea>
+      <p class="hint">One domain per line. Screenshots, reading and actions are all blocked there.</p>
+
+      <div class="dialog-actions">
+        <button type="button" id="settingsCancel">Cancel</button>
+        <button type="submit" class="primary">Save</button>
+      </div>
+    </form>
+  </dialog>
+
+  <script type="module" src="sidepanel.js"></script>
+</body>
+</html>
