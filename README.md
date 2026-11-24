@@ -1,0 +1,100 @@
+# DeepView: Live Browser Agent
+
+A Chrome side-panel assistant built on the Gemini Live API. You talk to it (or type), and it can:
+
+- **See** the active tab through screenshots, sent only when the page changes.
+- **Read** the whole page as a compact outline of its text and controls, including shadow DOM and iframes.
+- **Act** on the page for you: click, type, fill forms, choose options, press keys, scroll, navigate, and manage tabs.
+- **Point** at things: it can outline an element on the page to show you where something is.
+
+It is a rewrite of the `GeminiChrome` extension in the sibling folder, which is left untouched.
+
+## Setup
+
+1. Open `chrome://extensions`, turn on **Developer mode**, click **Load unpacked**, and choose this `DeepView` folder.
+2. Click the DeepView toolbar icon (or press `Alt+Shift+D`) to open the side panel.
+3. Paste a Gemini API key into Settings. Create one at <https://aistudio.google.com/apikey>. The key is stored in this browser profile only.
+4. Press **Start**. The first time, a tab opens to ask for microphone access; allow it and the tab closes itself.
+
+## Using it
+
+Talk naturally, or type in the box at the bottom. Some things to try:
+
+- "What is this page about?"
+- "Show me where the pricing is."
+- "Search this site for wireless headphones."
+- "Fill in this form with my name and email."
+
+### What it is allowed to do
+
+The switch at the top of the panel controls actions. The check runs in the extension, so the model cannot talk its way past it.
+
+| Mode | Behaviour |
+| --- | --- |
+| **Observe** | Reads, explains, scrolls and points. Never clicks, types or navigates. |
+| **Ask** (default) | Asks before it acts. "Always on this site" stops the questions for that site until the panel closes. Risky actions are asked about every time. |
+| **Auto** | Acts without asking. |
+
+Risky means: typing into password or payment fields, submitting a form that holds payment details, and clicking controls labelled like buy, pay, send, submit, post, delete, confirm or authorize. If you want Auto to keep asking before those, turn on **Settings → In Auto mode, still ask before risky actions**. Approval is always a click in the panel, never voice.
+
+Other controls:
+
+- **Microphone** button: mute and unmute. You can keep typing while muted.
+- **Eye** button: stop or resume sending screenshots. Page reading still works without them.
+- **What DeepView sees**: the last screenshot that was sent.
+- **Settings → blocked sites**: domains where screenshots, reading and actions are all refused.
+- **Settings → Thinking depth**: shown for models that take one. Gemini 3.8 Live Extended Thinking requires a level (Low is the default); plain Gemini 3.8 Live does not accept one.
+- **Settings → Appearance**: follow the system, or force light or dark. The panel background is the colour of Chrome's own side-panel header (the strip with the close button), which an extension cannot restyle. If that strip and the panel differ on your machine, pick the matching theme here.
+
+## How the page is read
+
+Raw HTML is too large to send (a Wikipedia article is over 500,000 characters). Instead `lib/page-agent.js` walks the live DOM and produces an outline, about 20 times smaller, in which every control has a ref:
+
+```
+main:
+  h1 Fixture Shop
+  text Welcome to the fixture page. Free shipping over $50.
+  [4] button "Add to cart"
+  form "Login":
+    [6] input[email] "Email" value="" placeholder="you@example.com" required
+    [7] input[password] "Password" value=(hidden, 7 chars)
+    [9] select "Plan" selected="Free" options=["Free", "Pro", "Team"]
+    [10] button "Sign in"
+```
+
+The model addresses elements by ref (`click("4")`). Long pages are split into parts, `find_in_page` searches the whole outline, and `get_element_html` returns raw HTML for a single element when the outline is not enough. Password and payment field values are never included.
+
+## Files
+
+| File | Role |
+| --- | --- |
+| `sidepanel.html/.css/.js` | The panel: session control, transcript, approvals, settings. |
+| `lib/live-client.js` | Gemini Live WebSocket client (setup, audio, video, text, tool calls, resumption). |
+| `lib/audio.js`, `lib/mic-worklet.js` | Microphone capture at 16 kHz and gapless, interruptible playback. |
+| `lib/vision.js` | Screenshot stream with change detection. |
+| `lib/tools.js` | Tool declarations, the tool runner, and the approval policy. |
+| `lib/page-agent.js` | Injected into the page on demand: outline, refs, and actions. |
+| `lib/models.js` | What each Live model accepts: thinking level, blocking or non-blocking tool calls. |
+| `lib/prompt.js` | The system instruction. |
+| `icons/icon.svg` | Source of the logo; the PNG sizes are rendered from it. |
+| `permission.html/.js` | One-time microphone permission page. |
+| `background.js` | Opens the panel from the toolbar icon. |
+
+Nothing is injected into a page until DeepView reads or acts on it.
+
+## Tests
+
+```
+pip install playwright websockets
+python3 test/run_tests.py
+```
+
+The suite loads the extension in headless Chromium, runs every tool against `test/fixture.html`, then runs a full session against a mock Gemini Live server. It needs a Chromium build (branded Chrome no longer accepts `--load-extension`); it picks up Playwright's by default, or pass a path as the first argument.
+
+## Known limits
+
+- **The automated tests talk to a mock Gemini server**, not the real one. Model-specific rules (which models need a thinking level, which run tools asynchronously) come from Google's documentation. If Gemini rejects a session, the reason is shown in the panel.
+- **Clicks and keys are scripted events**, not real input. That covers ordinary sites, but not file pickers, menus that open only on CSS `:hover`, drag and drop, or canvas apps such as Google Docs. Using `chrome.debugger` for input would fix this at the cost of Chrome's "is debugging this browser" banner.
+- **Browser-internal pages** (`chrome://`, the Web Store) cannot be read or controlled by any extension.
+- **The API key travels in the WebSocket URL**, which is how the Live API authenticates a browser client. Fine for personal use; a published extension should mint ephemeral tokens from a small backend instead.
+- **Web pages can try to instruct the model** (prompt injection). The approval modes, the risky-action rule and the blocked-sites list limit what such text can cause, but Auto mode acts on any page without a prompt. Use Ask on sites that show other people's content, such as webmail.
