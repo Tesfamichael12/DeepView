@@ -1,0 +1,12 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Offer frame</title></head>
+<body>
+  <p>Limited offer inside a cross-origin frame.</p>
+  <button id="claim">Claim offer</button>
+  <script>
+    window.claimed = 0;
+    document.getElementById('claim').addEventListener('click', () => window.claimed++);
+  </script>
+</body>
+</html>
