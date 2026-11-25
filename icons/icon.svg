@@ -1,12 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128">
-  <!-- DeepView: a lens with its point of focus. -->
-  <defs>
-    <linearGradient id="tile" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0" stop-color="#8b7bff"/>
-      <stop offset="1" stop-color="#ff7a6b"/>
-    </linearGradient>
-  </defs>
-  <rect width="128" height="128" rx="30" fill="url(#tile)"/>
+  <!-- DeepView: a lens with its point of focus. Black and white only. -->
+  <rect width="128" height="128" rx="30" fill="#000"/>
   <circle cx="64" cy="64" r="32" fill="none" stroke="#fff" stroke-width="11"/>
   <circle cx="73" cy="55" r="11" fill="#fff"/>
 </svg>
