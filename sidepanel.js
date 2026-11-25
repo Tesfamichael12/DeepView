@@ -7,6 +7,7 @@ import { Vision } from './lib/vision.js';
 import { READ_ONLY_TOOLS, TOOL_DECLARATIONS, ToolRunner, describeCall, hostOf, isBlockedHost, isRestrictedUrl } from './lib/tools.js';
 import { thinkingLevelFor, thinkingSupport, toolBehavior, wantsThoughts } from './lib/models.js';
 import { SYSTEM_INSTRUCTION } from './lib/prompt.js';
+import { renderMarkdown } from './lib/markdown.js';
 
 const $ = (id) => document.getElementById(id);
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -36,6 +37,7 @@ const DEFAULTS = {
   autoContext: true, // send the page's text to Gemini without waiting to be asked
   blocklist: [],
   vision: true,
+  speaker: true, // play spoken replies; off means text only
   frameIntervalMs: 2000,
   theme: 'system',
   endpoint: '', // override of the Live API URL; empty means Google's endpoint
@@ -69,6 +71,25 @@ const state = {
 };
 
 const pending = new Map(); // tool call id -> AbortController
+
+// ---- diagnostics ------------------------------------------------------
+// A short record of what happened, for "Copy diagnostics" in Settings. It
+// holds event names, tool names, outcomes and error messages; never the API
+// key, never page text, never what was typed into a field.
+const diag = [];
+const diagStart = Date.now();
+function trace(event, detail = '') {
+  diag.push(`${((Date.now() - diagStart) / 1000).toFixed(1).padStart(7)}s  ${event}${detail ? '  ' + detail : ''}`);
+  if (diag.length > 300) diag.shift();
+}
+
+function describeArgs(name, args = {}) {
+  const safe = { ...args };
+  if ('text' in safe) safe.text = `(${String(safe.text).length} chars)`;
+  if ('markdown' in safe) safe.markdown = `(${String(safe.markdown).length} chars)`;
+  if (Array.isArray(safe.fields)) safe.fields = `(${safe.fields.length} fields)`;
+  return clip(JSON.stringify(safe), 160);
+}
 const bubbles = { user: null, ai: null }; // transcript bubbles still being written
 let toolQueue = Promise.resolve();
 
@@ -104,6 +125,7 @@ const runner = new ToolRunner({
   getSettings: () => state.settings,
   requestApproval,
   onPageChanged: () => vision.capture(),
+  showDocument: addDocument,
 });
 
 // ---- conversation log -------------------------------------------------
@@ -140,6 +162,28 @@ function addMessage(role, text, before = null) {
   const node = el('div', `msg ${role}`);
   node.append(el('div', 'text', text));
   return append(node, before);
+}
+
+// A formatted document from Gemini (the show_in_panel tool).
+function addDocument(title, markdown) {
+  closeBubbles();
+  const card = el('article', 'doc');
+  const head = el('header');
+  head.append(el('span', 'doc-title', title || 'From DeepView'));
+  const copy = el('button', 'doc-copy', 'Copy');
+  copy.type = 'button';
+  copy.title = 'Copy as Markdown';
+  copy.addEventListener('click', async () => {
+    await navigator.clipboard.writeText(markdown).catch(() => {});
+    copy.textContent = 'Copied';
+    setTimeout(() => (copy.textContent = 'Copy'), 1400);
+  });
+  head.append(copy);
+  const body = el('div', 'doc-body');
+  body.innerHTML = renderMarkdown(markdown); // sanitized in lib/markdown.js
+  card.append(head, body);
+  append(card);
+  trace('document shown', `${markdown.length} chars`);
 }
 
 function addNote(text, { tone, action } = {}) {
@@ -290,6 +334,7 @@ function renderStatus() {
   sessionBtn.disabled = state.connecting;
   $('micBtn').setAttribute('aria-pressed', String(!state.micMuted));
   $('visionBtn').setAttribute('aria-pressed', String(state.settings.vision));
+  $('speakerBtn').setAttribute('aria-pressed', String(state.settings.speaker));
   if (!state.mic || state.micMuted) setLevel(0);
   renderThinking();
 }
@@ -324,7 +369,14 @@ function renderThinking() {
 
 function tickThinking() {
   const seconds = Math.floor((performance.now() - thinking.since) / 1000);
-  $('thinkingWord').textContent = `${THINKING_WORDS[Math.floor(seconds / 3) % THINKING_WORDS.length]}…`;
+  const word = `${THINKING_WORDS[Math.floor(seconds / 3) % THINKING_WORDS.length]}…`;
+  const node = $('thinkingWord');
+  if (node.textContent !== word) {
+    node.textContent = word;
+    node.classList.remove('swap');
+    void node.offsetWidth; // restart the fade-in
+    node.classList.add('swap');
+  }
   $('thinkingTime').textContent = seconds >= 2 ? `${seconds}s` : '';
   $('thinkingDetail').textContent = state.thought;
   $('thinkingDetail').hidden = !state.thought;
@@ -406,14 +458,16 @@ const liveHandlers = {
     clearTimeout(thinking.arm);
     if (state.awaiting) setAwaiting(false);
     const rate = Number(/rate=(\d+)/.exec(mimeType)?.[1]) || 24000;
-    player.play(base64ToBuffer(base64), rate);
+    if (state.settings.speaker) player.play(base64ToBuffer(base64), rate);
   },
   onInterrupted: () => {
+    trace('gemini: interrupted (it heard speech or sound)');
     player.flush();
     bubbles.ai = null;
   },
   onInputTranscript: (text) => {
     runner.noteUserInput();
+    if (!bubbles.user) trace('user speaking');
     appendTranscript('user', text);
     armThinking();
   },
@@ -423,6 +477,8 @@ const liveHandlers = {
     appendTranscript('ai', text);
   },
   onTurnComplete: () => {
+    if (bubbles.ai) trace('gemini said', JSON.stringify(clip(bubbles.ai.text.trim(), 240)));
+    trace('turn complete');
     closeBubbles();
     setAwaiting(false);
   },
@@ -438,16 +494,21 @@ const liveHandlers = {
   onToolCall: (calls) => {
     toolQueue = toolQueue.then(() => handleToolCalls(calls)).catch((error) => console.error('[DeepView]', error));
   },
-  onToolCallCancellation: (ids) => ids.forEach((id) => pending.get(id)?.abort()),
+  onToolCallCancellation: (ids) => {
+    trace('gemini: cancelled tool calls', ids.join(', '));
+    ids.forEach((id) => pending.get(id)?.abort());
+  },
   onResumeHandle: (handle) => (state.resumeHandle = handle),
   onGoAway: () => reconnect('The server asked to refresh the connection.'),
   onClose: ({ reason }) => {
+    trace('connection closed', reason);
     if (state.active) reconnect(reason);
   },
 };
 
 async function connect() {
   const { apiKey, model, voice, endpoint, thinkingLevel } = state.settings;
+  trace('connecting', `${model}${thinkingLevel ? ' thinking=' + thinkingLevel : ''}`);
   const behavior = toolBehavior(model);
   const tools = behavior
     ? TOOL_DECLARATIONS.map((declaration) => ({ ...declaration, behavior }))
@@ -483,6 +544,7 @@ async function startSession() {
     state.active = true;
   } catch (error) {
     state.error = `Could not start: ${error.message}`;
+    trace('start failed', error.message);
     addNote(state.error, { tone: 'error' });
   } finally {
     state.connecting = false;
@@ -550,7 +612,13 @@ async function reconnect(reason) {
 
 async function startMic() {
   const mic = new MicCapture({
-    onChunk: (pcm, rate) => state.client?.sendAudio(bufferToBase64(pcm), rate),
+    // While a tool runs the microphone sends silence. Gemini cancels a pending
+    // tool call as soon as it hears anything, and speaker echo or room noise
+    // was enough to throw away a page read mid-answer. Stop still works.
+    onChunk: (pcm, rate) => {
+      const audio = state.working ? new ArrayBuffer(pcm.byteLength) : pcm;
+      state.client?.sendAudio(bufferToBase64(audio), rate);
+    },
     onLevel: setLevel,
   });
   try {
@@ -589,6 +657,7 @@ async function handleToolCalls(calls) {
     state.working++;
     renderStatus();
     try {
+      trace(`tool call ${call.name}`, describeArgs(call.name, call.args));
       const response = await runner.run(call.name, call.args, {
         signal: controller.signal,
         onStatus: card.setLabel,
@@ -600,9 +669,11 @@ async function handleToolCalls(calls) {
         // context, so the next answer can use it.
         const late = response.result && READ_ONLY_TOOLS.has(call.name) && state.client;
         card.cancel(late ? STOPPED_WAITING + ' The result was passed on anyway.' : STOPPED_WAITING);
+        trace(`tool ${call.name} finished after Gemini cancelled it`, late ? 'result passed on as context' : '');
         if (late) deliverLateResult(call.name, response.result);
         continue;
       }
+      trace(`tool ${call.name} ${response.error ? 'FAILED' : 'ok'}`, response.error || `${JSON.stringify(response.result ?? {}).length} chars`);
       if (response.error) card.fail(response.error);
       else card.done();
       // Answer each call as soon as it finishes: a model that runs tools
@@ -658,6 +729,7 @@ async function pushPageContext() {
     const context = await runner.pageContext();
     if (!state.active || !state.client || context.key === pageContext.lastKey) return;
     state.client.sendContext(context.text);
+    trace('page context shared', `${context.text.length} chars`);
     pageContext.lastKey = context.key;
     addQuietRow(`Shared the page text: ${clip(context.title || 'untitled page', 70)}`);
   } catch {
@@ -689,6 +761,7 @@ async function sendUserText(text) {
   player.flush();
   runner.noteUserInput();
   state.client.sendText(text);
+  trace('user typed', `${text.length} chars`);
   setAwaiting(true);
   return true;
 }
@@ -778,6 +851,33 @@ function wire() {
     renderStatus();
   });
 
+  // Voice off: replies arrive only as text (the transcript and any document
+  // in the panel). Gemini is told, so it keeps spoken-only details out.
+  $('speakerBtn').addEventListener('click', async () => {
+    await saveSettings({ speaker: !state.settings.speaker });
+    if (!state.settings.speaker) player.flush();
+    trace('voice replies', state.settings.speaker ? 'on' : 'off');
+    state.client?.sendContext(
+      state.settings.speaker
+        ? '[Panel] The user turned spoken replies back on.'
+        : '[Panel] The user turned spoken replies off and is reading your replies as text. Keep talking as usual, ' +
+            'but put anything longer than two sentences into show_in_panel so it is easy to read.'
+    );
+    renderStatus();
+  });
+
+  $('copyDiag').addEventListener('click', async () => {
+    const s = state.settings;
+    const header = [
+      `DeepView ${chrome.runtime.getManifest().version} diagnostics`,
+      `model=${s.model} thinking=${s.thinkingLevel || 'default'} mode=${s.mode} voice=${s.speaker ? 'on' : 'off'} autoContext=${s.autoContext}`,
+      `session active=${state.active} chrome=${/Chrome\/([\d.]+)/.exec(navigator.userAgent)?.[1] || '?'}`,
+      '---',
+    ];
+    await navigator.clipboard.writeText([...header, ...(diag.length ? diag : ['(nothing recorded yet)'])].join('\n')).catch(() => {});
+    $('diagNote').textContent = `Copied ${diag.length} events. Paste them into the chat.`;
+  });
+
   $('visionBtn').addEventListener('click', async () => {
     await saveSettings({ vision: !state.settings.vision });
     if (state.active) {
@@ -853,6 +953,6 @@ async function init() {
 }
 
 // Handle for debugging from the panel's DevTools console, and for the tests.
-globalThis.deepview = { state, runner, vision, pushPageContext };
+globalThis.deepview = { state, runner, vision, pushPageContext, diag };
 
 init();

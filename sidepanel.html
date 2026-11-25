@@ -71,7 +71,7 @@
   </main>
 
   <div id="thinkingBar" class="thinking" role="status" hidden>
-    <span class="spark" aria-hidden="true">✻</span>
+    <span class="orb" aria-hidden="true"><i></i><i></i><i></i></span>
     <span id="thinkingWord" class="word">Thinking…</span>
     <span id="thinkingTime" class="time"></span>
     <span id="thinkingDetail" class="detail" hidden></span>
@@ -88,11 +88,13 @@
       <button id="micBtn" class="icon-btn toggle" type="button" aria-pressed="true" aria-label="Microphone" title="Mute or unmute the microphone">
         <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="3" width="6" height="12" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg>
       </button>
+      <button id="speakerBtn" class="icon-btn toggle" type="button" aria-pressed="true" aria-label="Voice replies" title="Turn spoken replies on or off (replies still appear as text)">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9.5v5h3.5L12 18.5v-13L7.5 9.5z"/><path d="M15.5 9a4 4 0 0 1 0 6M18 6.5a7.5 7.5 0 0 1 0 11"/></svg>
+      </button>
       <button id="visionBtn" class="icon-btn toggle" type="button" aria-pressed="true" aria-label="Screen sharing" title="Share or stop sharing screenshots of the tab">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg>
       </button>
       <button id="sessionBtn" class="primary" type="button" data-live="false">
-        <span class="pip" aria-hidden="true"></span>
         <span id="sessionLabel">Start</span>
       </button>
     </div>
@@ -166,6 +168,12 @@
       <label for="blocklist">Sites DeepView must never read or touch</label>
       <textarea id="blocklist" rows="3" spellcheck="false" placeholder="mybank.com&#10;mail.example.com"></textarea>
       <p class="hint">One domain per line. Screenshots, reading and actions are all blocked there.</p>
+
+      <label>Something went wrong?</label>
+      <div class="diag-row">
+        <button type="button" id="copyDiag">Copy diagnostics</button>
+        <span class="hint" id="diagNote">What happened in this panel recently (tool calls, errors, connection). No API key, no page text.</span>
+      </div>
 
       <div class="dialog-actions">
         <button type="button" id="settingsCancel">Cancel</button>

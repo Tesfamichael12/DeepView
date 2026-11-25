@@ -132,43 +132,74 @@ a { color: var(--point); }
   filter: saturate(0.2) brightness(0.85);
 }
 
-.mark .pupil {
-  fill: #fff;
-  transform-box: fill-box;
-  transform-origin: center;
-  transition: fill 200ms ease, transform 90ms linear;
-}
-
+.mark .pupil { fill: #fff; }
 .mark[data-state="idle"] .pupil { fill: #c9c4dc; }
 
-/* Listening: the pupil swells with the microphone level. */
-.mark[data-state="listening"] .pupil {
-  transform: scale(calc(1 + var(--level, 0) * 0.6));
+.mark .layers rect {
+  transform-box: fill-box;
+  transform-origin: center;
 }
 
-.mark[data-state="speaking"] .pupil {
-  fill: #8fd3ff;
-  animation: breathe 900ms ease-in-out infinite;
+/* Listening: the core swells with the microphone level. */
+.mark[data-state="listening"] .core {
+  transform: scale(calc(1 + var(--level, 0) * 0.35));
+  transition: transform 90ms linear;
 }
 
-.mark[data-state="working"] .pupil {
-  animation: breathe 600ms ease-in-out infinite;
+/* Thinking or working: light travels inward, layer by layer, toward the core.
+   Speaking: it travels outward. Waiting for you: a slow amber glow. */
+.mark[data-state="working"] .layers rect,
+.mark[data-state="speaking"] .layers rect {
+  animation: ripple 1.3s ease-in-out infinite;
+}
+.mark[data-state="working"] .layers rect:nth-child(2) { animation-delay: 0.16s; }
+.mark[data-state="working"] .layers rect:nth-child(3) { animation-delay: 0.32s; }
+.mark[data-state="working"] .layers rect:nth-child(4) { animation-delay: 0.48s; }
+.mark[data-state="speaking"] .layers rect:nth-child(1) { animation-delay: 0.48s; }
+.mark[data-state="speaking"] .layers rect:nth-child(2) { animation-delay: 0.32s; }
+.mark[data-state="speaking"] .layers rect:nth-child(3) { animation-delay: 0.16s; }
+
+.mark {
+  position: relative;
+  border-radius: 10px;
 }
 
-.mark[data-state="waiting"] .pupil,
-.mark[data-state="connecting"] .pupil {
-  fill: #ffe08a;
-  animation: blink 1100ms ease-in-out infinite;
+.mark::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 300ms ease;
+}
+
+.mark[data-state="working"]::after {
+  opacity: 1;
+  animation: halo 1.8s ease-in-out infinite;
+  --halo: #a43cf5;
+}
+.mark[data-state="waiting"]::after,
+.mark[data-state="connecting"]::after {
+  opacity: 1;
+  animation: halo 2.2s ease-in-out infinite;
+  --halo: #f0b429;
 }
 
 .mark[data-state="error"] .core { fill: #e5484d; }
 
-@keyframes breathe {
-  50% { transform: scale(1.45); }
+@keyframes ripple {
+  0%, 100% { opacity: 1; }
+  45% { opacity: 0.45; transform: scale(0.96); }
 }
 
-@keyframes blink {
-  50% { opacity: 0.35; }
+@keyframes halo {
+  0%, 100% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--halo) 55%, transparent); }
+  50% { box-shadow: 0 0 14px 3px color-mix(in srgb, var(--halo) 45%, transparent); }
+}
+
+@keyframes breathe {
+  50% { transform: scale(1.45); }
 }
 
 .top-text {
@@ -298,21 +329,9 @@ a { color: var(--point); }
   cursor: default;
 }
 
-.primary .pip {
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
-  background: var(--pupil);
-}
-
 .primary[data-live="true"] {
   background: color-mix(in srgb, var(--bad) 14%, transparent);
   color: var(--bad);
-}
-
-.primary[data-live="true"] .pip {
-  border-radius: 2px;
-  background: currentColor;
 }
 
 /* ---- mode switch and preview ---- */
@@ -403,7 +422,10 @@ a { color: var(--point); }
   scrollbar-color: var(--line) transparent;
 }
 
-.log > * { animation: rise 180ms ease-out; }
+.log > * {
+  flex: none; /* a long card makes the log scroll instead of being squeezed */
+  animation: rise 180ms ease-out;
+}
 
 @keyframes rise {
   from {
@@ -502,40 +524,105 @@ a { color: var(--point); }
   to { transform: rotate(360deg); }
 }
 
-/* Shown while Gemini is working out a reply. */
+/* Shown while Gemini is working out a reply: a morphing orb and a word. */
 .thinking {
   display: flex;
-  align-items: baseline;
+  align-items: center;
   flex-wrap: wrap;
-  gap: 2px 7px;
-  padding: 7px 14px;
-  font-size: 12.5px;
+  gap: 2px 9px;
+  padding: 8px 14px;
+  font-size: 13px;
   color: var(--muted);
   animation: rise 180ms ease-out;
 }
 
-.thinking .spark {
-  color: var(--act);
-  font-size: 14px;
-  display: inline-block;
-  animation: spin 2.4s linear infinite;
+/* A small glowing sphere with coloured lights drifting inside it. */
+.orb {
+  position: relative;
+  width: 22px;
+  height: 22px;
+  flex: none;
+  border-radius: 50%;
+  overflow: hidden;
+  isolation: isolate;
+  background: radial-gradient(circle at 35% 30%, #7b4dff, #2a1066 75%);
+  box-shadow: 0 0 10px 1px rgb(164 60 245 / 0.55), inset 0 0 4px rgb(255 255 255 / 0.35);
+  animation: glow 2.4s ease-in-out infinite;
 }
 
+.orb i {
+  position: absolute;
+  width: 70%;
+  height: 70%;
+  border-radius: 50%;
+  filter: blur(3px);
+  mix-blend-mode: screen;
+}
+
+.orb i:nth-child(1) { background: #ff6a3d; left: 0; top: 30%; animation: drift-a 2.6s ease-in-out infinite; }
+.orb i:nth-child(2) { background: #ff3fb4; left: 30%; top: 0; animation: drift-b 3.4s ease-in-out infinite; }
+.orb i:nth-child(3) { background: #3fd0ff; left: 35%; top: 40%; width: 55%; height: 55%; animation: drift-c 4.1s ease-in-out infinite; }
+
+/* a glossy highlight on top */
+.orb::after {
+  content: "";
+  position: absolute;
+  left: 22%;
+  top: 14%;
+  width: 34%;
+  height: 24%;
+  border-radius: 50%;
+  background: rgb(255 255 255 / 0.55);
+  filter: blur(1.5px);
+}
+
+@keyframes drift-a {
+  0%, 100% { transform: translate(0, 0) scale(1); }
+  50% { transform: translate(40%, -45%) scale(1.25); }
+}
+
+@keyframes drift-b {
+  0%, 100% { transform: translate(0, 0) scale(1.1); }
+  50% { transform: translate(-40%, 45%) scale(0.8); }
+}
+
+@keyframes drift-c {
+  0%, 100% { transform: translate(0, 0); }
+  33% { transform: translate(-55%, -30%); }
+  66% { transform: translate(-10%, -60%); }
+}
+
+@keyframes glow {
+  50% { box-shadow: 0 0 16px 3px rgb(255 94 58 / 0.5), inset 0 0 4px rgb(255 255 255 / 0.35); transform: scale(1.08); }
+}
+
+/* The word: the panel's text colour (white in dark mode) with a soft light
+   sweeping across it, fading in each time it changes. */
 .thinking .word {
-  color: var(--act);
   font-weight: 600;
-  background: linear-gradient(90deg, var(--act) 30%, var(--muted) 50%, var(--act) 70%) 0 0 / 300% 100%;
+  background: linear-gradient(90deg, var(--ink) 35%, color-mix(in srgb, var(--ink) 50%, transparent) 50%, var(--ink) 65%) 0 0 / 300% 100%;
   -webkit-background-clip: text;
   background-clip: text;
   -webkit-text-fill-color: transparent;
-  animation: shimmer 2.2s linear infinite;
+  animation: shimmer 2.4s linear infinite;
 }
 
-.thinking .time { font-variant-numeric: tabular-nums; }
+.thinking .word.swap {
+  animation: shimmer 2.4s linear infinite, word-in 320ms ease-out;
+}
+
+@keyframes word-in {
+  from { opacity: 0; transform: translateY(4px); filter: blur(2px); }
+}
+
+.thinking .time {
+  font-variant-numeric: tabular-nums;
+  font-size: 12px;
+}
 
 .thinking .detail {
   flex-basis: 100%;
-  padding-left: 21px;
+  padding-left: 31px;
   font-style: italic;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -547,8 +634,106 @@ a { color: var(--point); }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .thinking .spark, .thinking .word { animation: none; }
+  .orb, .orb i, .thinking .word { animation: none; }
 }
+
+/* ---- documents from Gemini (show_in_panel) ---- */
+.doc {
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--raised);
+  overflow: hidden;
+}
+
+.doc header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px 8px 14px;
+  border-bottom: 1px solid var(--line);
+  background: var(--surface);
+}
+
+.doc-title {
+  flex: 1;
+  min-width: 0;
+  font-weight: 650;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.doc-copy {
+  border: 0;
+  border-radius: 8px;
+  padding: 3px 10px;
+  font-size: 12px;
+  background: var(--surface-2);
+  color: var(--muted);
+}
+
+.doc-copy:hover { color: var(--ink); }
+
+.doc-body {
+  padding: 4px 14px 12px;
+  font-size: 13.5px;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+
+.doc-body > :first-child { margin-top: 8px; }
+.doc-body h1, .doc-body h2, .doc-body h3, .doc-body h4 { margin: 14px 0 4px; line-height: 1.3; }
+.doc-body h1 { font-size: 17px; }
+.doc-body h2 { font-size: 15.5px; }
+.doc-body h3, .doc-body h4 { font-size: 14px; }
+.doc-body p { margin: 6px 0; }
+.doc-body ul, .doc-body ol { margin: 6px 0; padding-left: 22px; }
+.doc-body li { margin: 3px 0; }
+.doc-body li::marker { color: var(--muted); }
+.doc-body ol > li::marker { font-weight: 650; color: var(--act); }
+.doc-body strong { font-weight: 650; }
+.doc-body hr { border: 0; border-top: 1px solid var(--line); margin: 12px 0; }
+.doc-body blockquote {
+  margin: 8px 0;
+  padding: 2px 12px;
+  border-left: 3px solid var(--act);
+  color: var(--muted);
+}
+.doc-body code {
+  font: 12.5px/1.4 ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  background: var(--surface);
+  border-radius: 5px;
+  padding: 1px 5px;
+}
+.doc-body pre {
+  background: var(--surface);
+  border-radius: 8px;
+  padding: 10px 12px;
+  overflow-x: auto;
+}
+.doc-body pre code { background: none; padding: 0; }
+.doc-body table {
+  border-collapse: collapse;
+  margin: 8px 0;
+  font-size: 12.5px;
+  display: block;
+  overflow-x: auto;
+}
+.doc-body th, .doc-body td {
+  border: 1px solid var(--line);
+  padding: 5px 8px;
+  text-align: left;
+  vertical-align: top;
+}
+.doc-body th { background: var(--surface); font-weight: 650; }
+
+.diag-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.diag-row button { flex: none; }
 
 .note {
   font-size: 12.5px;
@@ -566,7 +751,7 @@ a { color: var(--point); }
   background: color-mix(in srgb, var(--bad) 10%, transparent);
 }
 
-.note button, .approval button, .dialog-actions button:not(.primary) {
+.note button, .approval button, .dialog-actions button:not(.primary), .diag-row button {
   height: 32px;
   padding: 0 13px;
   border: 1px solid var(--line);

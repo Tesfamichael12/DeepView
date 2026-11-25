@@ -40,12 +40,15 @@ Risky means: typing into password or payment fields, submitting a form that hold
 Other controls:
 
 - **Microphone** button: mute and unmute. You can keep typing while muted.
+- **Speaker** button: turn spoken replies off and read them instead. Gemini is told, and puts longer answers in the panel.
 - **Eye** button: stop or resume sending screenshots. Page reading still works without them.
+- **Documents**: for anything detailed (a step-by-step brief, a comparison, a table) Gemini writes a formatted Markdown card into the panel and speaks only a summary. The Markdown is rendered with [marked](https://marked.js.org) and cleaned with [DOMPurify](https://github.com/cure53/DOMPurify), both bundled in `lib/vendor`; images and raw HTML are never rendered.
+- **Settings → Copy diagnostics**: a record of recent tool calls, errors and connection events (no API key, page text or typed text). Paste it into a bug report.
 - **What DeepView sees**: the last screenshot that was sent.
 - **Settings → blocked sites**: domains where screenshots, reading and actions are all refused.
 - **Settings → Thinking depth**: shown for models that take one. Gemini 3.8 Live Extended Thinking requires a level (Low is the default); plain Gemini 3.8 Live does not accept one.
 - **Settings → Share the page's text automatically** (on by default): Gemini gets the full text of the page, embedded frames included, when a session starts and whenever the page changes, so it can answer about the page without a tool call first.
-- **Thinking line**: above the message box while Gemini works out a reply, with the time taken so far and, for Extended Thinking, the title of its current thought.
+- **Thinking line**: a glowing orb and a changing word above the message box while Gemini works out a reply, with the time taken so far and, for Extended Thinking, the title of its current thought. The logo in the header ripples inward while it thinks and outward while it speaks.
 - **Settings → Appearance**: follow the system, or force light or dark. The panel background is the colour of Chrome's own side-panel header (the strip with the close button), which an extension cannot restyle. If that strip and the panel differ on your machine, pick the matching theme here.
 
 ## How the page is read
@@ -80,6 +83,7 @@ The model addresses elements by ref (`click("4")`). Long pages are split into pa
 | `lib/page-agent.js` | Injected into the page on demand: outline, refs, and actions. |
 | `lib/models.js` | What each Live model accepts: thinking level, blocking or non-blocking tool calls. |
 | `lib/prompt.js` | The system instruction. |
+| `lib/markdown.js`, `lib/vendor/` | Safe Markdown rendering for documents (marked + DOMPurify, MIT / Apache-2.0 / MPL-2.0). |
 | `icons/icon.svg`, `icons/icon-small.svg` | Source of the logo (the small one, with fewer layers, is used for 16 and 32 px); the PNGs are rendered from them. |
 | `permission.html/.js` | One-time microphone permission page. |
 | `background.js` | Opens the panel from the toolbar icon. |
@@ -99,7 +103,7 @@ The suite loads the extension in headless Chromium, runs every tool against `tes
 
 - **The automated tests talk to a mock Gemini server**, not the real one. Model-specific rules (which models need a thinking level, which run tools asynchronously) come from Google's documentation. If Gemini rejects a session, the reason is shown in the panel.
 - **Clicks and keys are scripted events**, not real input. That covers ordinary sites, but not file pickers, menus that open only on CSS `:hover`, drag and drop, or canvas apps such as Google Docs. Using `chrome.debugger` for input would fix this at the cost of Chrome's "is debugging this browser" banner.
-- **Speaker echo interrupts Gemini.** Whenever Gemini hears sound it stops what it is doing, including a tool call in progress. Without headphones its own voice can come back through the microphone and do this. DeepView hands over the result of a read that was cut off and says so in the panel, but headphones avoid the problem.
+- **Speaker echo interrupts Gemini.** Whenever Gemini hears sound it stops what it is doing, including a tool call in progress. Without headphones its own voice can come back through the microphone and do this. While a tool runs the microphone sends silence, so a page read can no longer be cut off this way; during speech, headphones still help.
 - **PDFs** open in Chrome's viewer, whose text extensions cannot read; Gemini sees them only through screenshots.
 - **Browser-internal pages** (`chrome://`, the Web Store) cannot be read or controlled by any extension.
 - **The API key travels in the WebSocket URL**, which is how the Live API authenticates a browser client. Fine for personal use; a published extension should mint ephemeral tokens from a small backend instead.
