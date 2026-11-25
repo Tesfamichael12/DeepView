@@ -8,11 +8,25 @@
 </head>
 <body>
   <header class="top">
-    <!-- The logo doubles as the status light: its pupil reacts to the session. -->
+    <!-- The logo doubles as the status light: it lights up during a session and its pupil reacts. -->
     <div class="mark" id="mark" data-state="idle" aria-hidden="true">
       <svg viewBox="0 0 128 128">
-        <path class="glyph" d="M41 35h17a29 29 0 0 1 0 58H41z"/>
-        <circle class="pupil" cx="63" cy="64" r="11"/>
+        <defs>
+          <linearGradient id="markNight" x1="0" y1="0" x2="1" y2="1">
+            <stop offset="0" stop-color="#241a50"/><stop offset="1" stop-color="#0a0817"/>
+          </linearGradient>
+          <linearGradient id="markFlame" x1="0" y1="0" x2="1" y2="1">
+            <stop offset="0" stop-color="#ffb347"/><stop offset=".55" stop-color="#ff5e3a"/><stop offset="1" stop-color="#e0218a"/>
+          </linearGradient>
+        </defs>
+        <rect width="128" height="128" rx="30" fill="url(#markNight)"/>
+        <g class="layers">
+          <rect x="18" y="18" width="92" height="92" rx="26" fill="#33277a"/>
+          <rect x="29" y="25" width="74" height="74" rx="21" fill="#5a32d6"/>
+          <rect x="40" y="32" width="56" height="56" rx="17" fill="#a43cf5"/>
+          <rect class="core" x="51" y="39" width="38" height="38" rx="12" fill="url(#markFlame)"/>
+        </g>
+        <circle class="pupil" cx="70" cy="58" r="8"/>
       </svg>
     </div>
     <div class="top-text">

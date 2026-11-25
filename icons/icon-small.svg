@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128">
+  <!-- The 16 and 32 px version of icon.svg: fewer, bolder layers. -->
+  <defs>
+    <linearGradient id="night" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#241a50"/>
+      <stop offset="1" stop-color="#0a0817"/>
+    </linearGradient>
+    <linearGradient id="flame" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#ffb347"/>
+      <stop offset=".55" stop-color="#ff5e3a"/>
+      <stop offset="1" stop-color="#e0218a"/>
+    </linearGradient>
+  </defs>
+  <rect width="128" height="128" rx="30" fill="url(#night)"/>
+  <rect x="18" y="18" width="92" height="92" rx="26" fill="#4a2fc4"/>
+  <rect x="38" y="28" width="62" height="62" rx="19" fill="#b03cf5"/>
+  <rect x="55" y="38" width="38" height="38" rx="12" fill="url(#flame)"/>
+  <circle cx="74" cy="57" r="10" fill="#fff"/>
+</svg>

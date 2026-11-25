@@ -80,7 +80,7 @@ The model addresses elements by ref (`click("4")`). Long pages are split into pa
 | `lib/page-agent.js` | Injected into the page on demand: outline, refs, and actions. |
 | `lib/models.js` | What each Live model accepts: thinking level, blocking or non-blocking tool calls. |
 | `lib/prompt.js` | The system instruction. |
-| `icons/icon.svg` | Source of the logo; the PNG sizes are rendered from it. |
+| `icons/icon.svg`, `icons/icon-small.svg` | Source of the logo (the small one, with fewer layers, is used for 16 and 32 px); the PNGs are rendered from them. |
 | `permission.html/.js` | One-time microphone permission page. |
 | `background.js` | Opens the panel from the toolbar icon. |
 

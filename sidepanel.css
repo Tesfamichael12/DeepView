@@ -18,8 +18,6 @@
   --ok: #2b7a4b;
   --bad: #b3261e;
   --wait: #a16207;
-  --tile: #1b1a17;
-  --glyph: #f5f3ee;
   --pupil: #ff6a2b;
   --radius: 12px;
 }
@@ -40,7 +38,6 @@
     --ok: #7ed6a2;
     --bad: #ffa198;
     --wait: #ecc46c;
-    --tile: #1f1f1f;
   }
 }
 
@@ -61,7 +58,6 @@
   --ok: #7ed6a2;
   --bad: #ffa198;
   --wait: #ecc46c;
-  --tile: #1f1f1f;
 }
 
 :root[data-theme="light"] { color-scheme: light; }
@@ -118,8 +114,6 @@ a { color: var(--point); }
   width: 40px;
   height: 40px;
   flex: none;
-  border-radius: 11px;
-  background: var(--tile);
 }
 
 .mark svg {
@@ -128,43 +122,46 @@ a { color: var(--point); }
   height: 100%;
 }
 
-.mark .glyph {
-  fill: none;
-  stroke: var(--glyph);
-  stroke-width: 12;
-  stroke-linejoin: round;
+/* Between sessions the layers are dimmed; they light up once connected. */
+.mark .layers {
+  transition: filter 300ms ease;
+}
+
+.mark[data-state="idle"] .layers,
+.mark[data-state="error"] .layers {
+  filter: saturate(0.2) brightness(0.85);
 }
 
 .mark .pupil {
-  fill: #8d8a82;
+  fill: #fff;
   transform-box: fill-box;
   transform-origin: center;
   transition: fill 200ms ease, transform 90ms linear;
 }
 
+.mark[data-state="idle"] .pupil { fill: #c9c4dc; }
+
 /* Listening: the pupil swells with the microphone level. */
 .mark[data-state="listening"] .pupil {
-  fill: var(--pupil);
-  transform: scale(calc(1 + var(--level, 0) * 0.5));
+  transform: scale(calc(1 + var(--level, 0) * 0.6));
 }
 
 .mark[data-state="speaking"] .pupil {
-  fill: #4dabf7;
+  fill: #8fd3ff;
   animation: breathe 900ms ease-in-out infinite;
 }
 
 .mark[data-state="working"] .pupil {
-  fill: var(--pupil);
   animation: breathe 600ms ease-in-out infinite;
 }
 
 .mark[data-state="waiting"] .pupil,
 .mark[data-state="connecting"] .pupil {
-  fill: #f0b429;
+  fill: #ffe08a;
   animation: blink 1100ms ease-in-out infinite;
 }
 
-.mark[data-state="error"] .pupil { fill: #ff6b6b; }
+.mark[data-state="error"] .core { fill: #e5484d; }
 
 @keyframes breathe {
   50% { transform: scale(1.45); }
