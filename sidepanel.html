@@ -8,25 +8,17 @@
 </head>
 <body>
   <header class="top">
-    <!-- The logo doubles as the status light: it lights up during a session and its pupil reacts. -->
+    <!-- The logo doubles as the status light: it lights up during a session, and the ring and dot react. -->
     <div class="mark" id="mark" data-state="idle" aria-hidden="true">
       <svg viewBox="0 0 128 128">
         <defs>
-          <linearGradient id="markNight" x1="0" y1="0" x2="1" y2="1">
-            <stop offset="0" stop-color="#241a50"/><stop offset="1" stop-color="#0a0817"/>
-          </linearGradient>
-          <linearGradient id="markFlame" x1="0" y1="0" x2="1" y2="1">
-            <stop offset="0" stop-color="#ffb347"/><stop offset=".55" stop-color="#ff5e3a"/><stop offset="1" stop-color="#e0218a"/>
+          <linearGradient id="markTile" x1="0" y1="0" x2="1" y2="1">
+            <stop offset="0" stop-color="#8b7bff"/><stop offset="1" stop-color="#ff7a6b"/>
           </linearGradient>
         </defs>
-        <rect width="128" height="128" rx="30" fill="url(#markNight)"/>
-        <g class="layers">
-          <rect x="18" y="18" width="92" height="92" rx="26" fill="#33277a"/>
-          <rect x="29" y="25" width="74" height="74" rx="21" fill="#5a32d6"/>
-          <rect x="40" y="32" width="56" height="56" rx="17" fill="#a43cf5"/>
-          <rect class="core" x="51" y="39" width="38" height="38" rx="12" fill="url(#markFlame)"/>
-        </g>
-        <circle class="pupil" cx="70" cy="58" r="8"/>
+        <rect class="tile" width="128" height="128" rx="30" fill="url(#markTile)"/>
+        <circle class="ring" cx="64" cy="64" r="32"/>
+        <circle class="pupil" cx="73" cy="55" r="11"/>
       </svg>
     </div>
     <div class="top-text">
@@ -71,7 +63,7 @@
   </main>
 
   <div id="thinkingBar" class="thinking" role="status" hidden>
-    <span class="orb" aria-hidden="true"><i></i><i></i><i></i></span>
+    <span class="spark" aria-hidden="true">✻</span>
     <span id="thinkingWord" class="word">Thinking…</span>
     <span id="thinkingTime" class="time"></span>
     <span id="thinkingDetail" class="detail" hidden></span>

@@ -48,7 +48,7 @@ Other controls:
 - **Settings → blocked sites**: domains where screenshots, reading and actions are all refused.
 - **Settings → Thinking depth**: shown for models that take one. Gemini 3.8 Live Extended Thinking requires a level (Low is the default); plain Gemini 3.8 Live does not accept one.
 - **Settings → Share the page's text automatically** (on by default): Gemini gets the full text of the page, embedded frames included, when a session starts and whenever the page changes, so it can answer about the page without a tool call first.
-- **Thinking line**: a glowing orb and a changing word above the message box while Gemini works out a reply, with the time taken so far and, for Extended Thinking, the title of its current thought. The logo in the header ripples inward while it thinks and outward while it speaks.
+- **Thinking line**: a spinning star and a shimmering word above the message box while Gemini works out a reply, with the time taken so far and, for Extended Thinking, the title of its current thought. In the header logo the dot circles the lens while Gemini thinks, follows your voice while it listens, and the ring breathes while it speaks.
 - **Settings → Appearance**: follow the system, or force light or dark. The panel background is the colour of Chrome's own side-panel header (the strip with the close button), which an extension cannot restyle. If that strip and the panel differ on your machine, pick the matching theme here.
 
 ## How the page is read
@@ -84,7 +84,7 @@ The model addresses elements by ref (`click("4")`). Long pages are split into pa
 | `lib/models.js` | What each Live model accepts: thinking level, blocking or non-blocking tool calls. |
 | `lib/prompt.js` | The system instruction. |
 | `lib/markdown.js`, `lib/vendor/` | Safe Markdown rendering for documents (marked + DOMPurify, MIT / Apache-2.0 / MPL-2.0). |
-| `icons/icon.svg`, `icons/icon-small.svg` | Source of the logo (the small one, with fewer layers, is used for 16 and 32 px); the PNGs are rendered from them. |
+| `icons/icon.svg`, `icons/icon-small.svg` | Source of the logo, a lens and its point of focus (the small one, drawn heavier, is used for 16 and 32 px); the PNGs are rendered from them. |
 | `permission.html/.js` | One-time microphone permission page. |
 | `background.js` | Opens the panel from the toolbar icon. |
 

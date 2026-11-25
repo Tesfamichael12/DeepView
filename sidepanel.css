@@ -122,42 +122,40 @@ a { color: var(--point); }
   height: 100%;
 }
 
-/* Between sessions the layers are dimmed; they light up once connected. */
-.mark .layers {
-  transition: filter 300ms ease;
-}
+/* Between sessions the tile is muted; it takes its colour once connected. */
+.mark .tile { transition: filter 300ms ease; }
+.mark[data-state="idle"] .tile,
+.mark[data-state="error"] .tile { filter: saturate(0.25) brightness(0.9); }
 
-.mark[data-state="idle"] .layers,
-.mark[data-state="error"] .layers {
-  filter: saturate(0.2) brightness(0.85);
-}
-
-.mark .pupil { fill: #fff; }
-.mark[data-state="idle"] .pupil { fill: #c9c4dc; }
-
-.mark .layers rect {
+.mark .ring {
+  fill: none;
+  stroke: #fff;
+  stroke-width: 11;
   transform-box: fill-box;
   transform-origin: center;
 }
 
-/* Listening: the core swells with the microphone level. */
-.mark[data-state="listening"] .core {
-  transform: scale(calc(1 + var(--level, 0) * 0.35));
+.mark .pupil {
+  fill: #fff;
+  transform-box: fill-box;
+  transform-origin: center;
   transition: transform 90ms linear;
 }
 
-/* Thinking or working: light travels inward, layer by layer, toward the core.
-   Speaking: it travels outward. Waiting for you: a slow amber glow. */
-.mark[data-state="working"] .layers rect,
-.mark[data-state="speaking"] .layers rect {
-  animation: ripple 1.3s ease-in-out infinite;
+/* Listening: the dot swells with the microphone level. */
+.mark[data-state="listening"] .pupil { transform: scale(calc(1 + var(--level, 0) * 0.7)); }
+
+/* Thinking or working: the dot circles the ring, looking around. */
+.mark[data-state="working"] .pupil {
+  transform-origin: 2px 20px; /* the ring's centre (64,64), relative to the dot's box (62,44) */
+  transform-box: fill-box;
+  animation: look 1.6s ease-in-out infinite;
 }
-.mark[data-state="working"] .layers rect:nth-child(2) { animation-delay: 0.16s; }
-.mark[data-state="working"] .layers rect:nth-child(3) { animation-delay: 0.32s; }
-.mark[data-state="working"] .layers rect:nth-child(4) { animation-delay: 0.48s; }
-.mark[data-state="speaking"] .layers rect:nth-child(1) { animation-delay: 0.48s; }
-.mark[data-state="speaking"] .layers rect:nth-child(2) { animation-delay: 0.32s; }
-.mark[data-state="speaking"] .layers rect:nth-child(3) { animation-delay: 0.16s; }
+
+/* Speaking: the ring breathes. */
+.mark[data-state="speaking"] .ring { animation: ring-breathe 900ms ease-in-out infinite; }
+
+.mark[data-state="error"] .pupil { fill: #ffb4b4; }
 
 .mark {
   position: relative;
@@ -177,8 +175,9 @@ a { color: var(--point); }
 .mark[data-state="working"]::after {
   opacity: 1;
   animation: halo 1.8s ease-in-out infinite;
-  --halo: #a43cf5;
+  --halo: #9b7bff;
 }
+
 .mark[data-state="waiting"]::after,
 .mark[data-state="connecting"]::after {
   opacity: 1;
@@ -186,11 +185,12 @@ a { color: var(--point); }
   --halo: #f0b429;
 }
 
-.mark[data-state="error"] .core { fill: #e5484d; }
+@keyframes look {
+  to { transform: rotate(360deg); }
+}
 
-@keyframes ripple {
-  0%, 100% { opacity: 1; }
-  45% { opacity: 0.45; transform: scale(0.96); }
+@keyframes ring-breathe {
+  50% { transform: scale(1.08); stroke-width: 9; }
 }
 
 @keyframes halo {
@@ -524,7 +524,7 @@ a { color: var(--point); }
   to { transform: rotate(360deg); }
 }
 
-/* Shown while Gemini is working out a reply: a morphing orb and a word. */
+/* Shown while Gemini is working out a reply: a spinning star and a word. */
 .thinking {
   display: flex;
   align-items: center;
@@ -536,64 +536,13 @@ a { color: var(--point); }
   animation: rise 180ms ease-out;
 }
 
-/* A small glowing sphere with coloured lights drifting inside it. */
-.orb {
-  position: relative;
-  width: 22px;
-  height: 22px;
-  flex: none;
-  border-radius: 50%;
-  overflow: hidden;
-  isolation: isolate;
-  background: radial-gradient(circle at 35% 30%, #7b4dff, #2a1066 75%);
-  box-shadow: 0 0 10px 1px rgb(164 60 245 / 0.55), inset 0 0 4px rgb(255 255 255 / 0.35);
-  animation: glow 2.4s ease-in-out infinite;
-}
-
-.orb i {
-  position: absolute;
-  width: 70%;
-  height: 70%;
-  border-radius: 50%;
-  filter: blur(3px);
-  mix-blend-mode: screen;
-}
-
-.orb i:nth-child(1) { background: #ff6a3d; left: 0; top: 30%; animation: drift-a 2.6s ease-in-out infinite; }
-.orb i:nth-child(2) { background: #ff3fb4; left: 30%; top: 0; animation: drift-b 3.4s ease-in-out infinite; }
-.orb i:nth-child(3) { background: #3fd0ff; left: 35%; top: 40%; width: 55%; height: 55%; animation: drift-c 4.1s ease-in-out infinite; }
-
-/* a glossy highlight on top */
-.orb::after {
-  content: "";
-  position: absolute;
-  left: 22%;
-  top: 14%;
-  width: 34%;
-  height: 24%;
-  border-radius: 50%;
-  background: rgb(255 255 255 / 0.55);
-  filter: blur(1.5px);
-}
-
-@keyframes drift-a {
-  0%, 100% { transform: translate(0, 0) scale(1); }
-  50% { transform: translate(40%, -45%) scale(1.25); }
-}
-
-@keyframes drift-b {
-  0%, 100% { transform: translate(0, 0) scale(1.1); }
-  50% { transform: translate(-40%, 45%) scale(0.8); }
-}
-
-@keyframes drift-c {
-  0%, 100% { transform: translate(0, 0); }
-  33% { transform: translate(-55%, -30%); }
-  66% { transform: translate(-10%, -60%); }
-}
-
-@keyframes glow {
-  50% { box-shadow: 0 0 16px 3px rgb(255 94 58 / 0.5), inset 0 0 4px rgb(255 255 255 / 0.35); transform: scale(1.08); }
+/* The spinning star, in the panel's text colour (white in dark mode). */
+.thinking .spark {
+  color: var(--ink);
+  font-size: 15px;
+  line-height: 1;
+  display: inline-block;
+  animation: spin 2.4s linear infinite;
 }
 
 /* The word: the panel's text colour (white in dark mode) with a soft light
@@ -622,7 +571,7 @@ a { color: var(--point); }
 
 .thinking .detail {
   flex-basis: 100%;
-  padding-left: 31px;
+  padding-left: 24px;
   font-style: italic;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -634,7 +583,7 @@ a { color: var(--point); }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .orb, .orb i, .thinking .word { animation: none; }
+  .thinking .spark, .thinking .word { animation: none; }
 }
 
 /* ---- documents from Gemini (show_in_panel) ---- */
