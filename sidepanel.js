@@ -66,6 +66,7 @@ const state = {
   awaiting: false, // the user has finished and Gemini has not started answering
   interaction: '', // a thinking model's own report: 'IN_PROGRESS' or 'IDLE'
   thought: '', // the latest thought summary, shown under the thinking line
+  lastUserText: '', // the user's latest request, spoken or typed
   resumeHandle: null,
   error: '',
 };
@@ -160,7 +161,7 @@ function append(node, before = null) {
 
 function addMessage(role, text, before = null) {
   const node = el('div', `msg ${role}`);
-  node.append(el('div', 'text', text));
+  node.append(el('div', role === 'ai' ? 'text md' : 'text', text));
   return append(node, before);
 }
 
@@ -211,7 +212,14 @@ function appendTranscript(role, text) {
   }
   const stick = nearBottom();
   bubble.text += text;
-  bubble.node.lastChild.textContent = bubble.text;
+  if (role === 'ai') {
+    // Gemini sometimes speaks Markdown (headings, bullets) instead of plain
+    // sentences; rendered, it reads as intended. Sanitized in lib/markdown.js.
+    bubble.node.lastChild.innerHTML = renderMarkdown(bubble.text);
+  } else {
+    bubble.node.lastChild.textContent = bubble.text;
+    state.lastUserText = bubble.text;
+  }
   if (stick) log.scrollTop = log.scrollHeight;
 }
 
@@ -455,6 +463,7 @@ function renderPreview(dataUrl, kind) {
 // ---- session ----------------------------------------------------------
 const liveHandlers = {
   onAudio: (base64, mimeType) => {
+    silence.lastReaction = performance.now();
     clearTimeout(thinking.arm);
     if (state.awaiting) setAwaiting(false);
     const rate = Number(/rate=(\d+)/.exec(mimeType)?.[1]) || 24000;
@@ -467,31 +476,48 @@ const liveHandlers = {
   },
   onInputTranscript: (text) => {
     runner.noteUserInput();
-    if (!bubbles.user) trace('user speaking');
+    if (!bubbles.user) {
+      trace('user speaking');
+      resetTurn();
+    }
     appendTranscript('user', text);
     armThinking();
   },
   onOutputTranscript: (text) => {
+    silence.lastReaction = performance.now();
     clearTimeout(thinking.arm);
     if (state.awaiting) setAwaiting(false);
     appendTranscript('ai', text);
+    turn.text += text;
+    watchThinkingRun(text);
   },
+  onGenerationComplete: () => checkPanelClaim(false),
   onTurnComplete: () => {
     if (bubbles.ai) trace('gemini said', JSON.stringify(clip(bubbles.ai.text.trim(), 240)));
     trace('turn complete');
     closeBubbles();
     setAwaiting(false);
+    thinkingRun.text = ''; // each filler or answer is judged on its own
+    checkPanelClaim(true);
   },
   onThought: (text) => {
     state.thought = summarizeThought(text);
     if (thinking.since) tickThinking();
   },
   onInteractionStatus: (status) => {
+    silence.lastReaction = performance.now();
+    if (status !== state.interaction) trace(`gemini status ${status}`);
     state.interaction = status;
-    if (status === 'IDLE') setAwaiting(false); // the model is done, whatever was pending
-    else renderStatus();
+    if (status === 'IN_PROGRESS' && !thinkingRun.active) Object.assign(thinkingRun, { active: true, toolCalls: 0, text: '' });
+    if (status === 'IDLE') {
+      thinkingRun.active = false;
+      setAwaiting(false); // the model is done, whatever was pending
+      checkPanelClaim(true);
+    } else renderStatus();
   },
   onToolCall: (calls) => {
+    silence.lastReaction = performance.now();
+    if (thinkingRun.active) thinkingRun.toolCalls += calls.length;
     toolQueue = toolQueue.then(() => handleToolCalls(calls)).catch((error) => console.error('[DeepView]', error));
   },
   onToolCallCancellation: (ids) => {
@@ -508,7 +534,8 @@ const liveHandlers = {
 
 async function connect() {
   const { apiKey, model, voice, endpoint, thinkingLevel } = state.settings;
-  trace('connecting', `${model}${thinkingLevel ? ' thinking=' + thinkingLevel : ''}`);
+  const level = thinkingLevelFor(model, thinkingLevel);
+  trace('connecting', `${model}${level ? ' thinking=' + level : ''}`);
   const behavior = toolBehavior(model);
   const tools = behavior
     ? TOOL_DECLARATIONS.map((declaration) => ({ ...declaration, behavior }))
@@ -518,7 +545,7 @@ async function connect() {
       apiKey,
       model,
       voice,
-      thinkingLevel: thinkingLevelFor(model, thinkingLevel),
+      thinkingLevel: level,
       includeThoughts: wantsThoughts(model),
       endpoint: endpoint || undefined,
       systemInstruction: SYSTEM_INSTRUCTION,
@@ -553,8 +580,8 @@ async function startSession() {
   if (!state.active) return;
   if (state.settings.vision) vision.start(state.settings.frameIntervalMs);
   else renderPreview(null, 'off');
-  pageContext.lastKey = '';
-  pushPageContext();
+  resetTurn();
+  primeSession(true);
   await startMic();
 }
 
@@ -571,6 +598,8 @@ function stopSession() {
   closeBubbles();
   state.playing = false;
   state.interaction = '';
+  thinkingRun.active = thinkingRun.recovering = false;
+  clearTimeout(silence.timer);
   clearTimeout(pageContext.timer);
   renderPreview(null, 'idle');
   setAwaiting(false);
@@ -593,9 +622,8 @@ async function reconnect(reason) {
       await connect();
       state.reconnecting = false;
       renderStatus();
-      // A resumed session remembers the page it was given; a fresh one does not.
-      if (!state.resumeHandle) pageContext.lastKey = '';
-      pushPageContext();
+      // A resumed session remembers what it was told; a fresh one does not.
+      primeSession(!state.resumeHandle);
       return;
     } catch (error) {
       lastError = error.message;
@@ -676,6 +704,7 @@ async function handleToolCalls(calls) {
       trace(`tool ${call.name} ${response.error ? 'FAILED' : 'ok'}`, response.error || `${JSON.stringify(response.result ?? {}).length} chars`);
       if (response.error) card.fail(response.error);
       else card.done();
+      if (call.name === 'show_in_panel' && !response.error) turn.showedDoc = true;
       // Answer each call as soon as it finishes: a model that runs tools
       // asynchronously keeps going in the meantime and wants results early.
       if (client && state.client === client) {
@@ -692,7 +721,159 @@ async function handleToolCalls(calls) {
   }
 }
 
-const STOPPED_WAITING = 'Gemini stopped waiting for this: it heard speech or background sound.';
+// ---- a claimed panel document that was never made ---------------------
+// Seen in live tests: Gemini says "I've put the highlights in the panel" and
+// ends its reply without calling show_in_panel. The prompt now tells it to
+// call the tool first; this catches the times it still does not.
+const turn = { text: '', showedDoc: false, nudged: false }; // since the user last spoke
+
+function resetTurn() {
+  turn.text = '';
+  turn.showedDoc = turn.nudged = false;
+}
+
+// "I've put / placed / outlined … in the panel", but not "I'll put …" or
+// "let me put …", which are promises a tool call may still follow.
+const CLAIMS_PANEL = new RegExp(
+  "(?<!\\b(?:will|to|can|could|would|shall|me|us)\\s|'ll\\s)" +
+    '\\b(put|placed|added|outlined|listed|written|wrote|summari[sz]ed|laid out|broken down|organi[sz]ed|shown|' +
+    'displayed|included|detailed|prepared|created|compiled|gathered|pulled together)\\b' +
+    '[^.?!]{0,120}\\b(in|into|on|to) (the|your) (side[ -]?)?panel\\b',
+  'i'
+);
+const PANEL_NUDGE =
+  '[Panel] You said you put something in the panel, but show_in_panel was not called, so the panel is empty. ' +
+  'Call show_in_panel now with that content, then say only that it is there now.';
+
+// `spoken`: the reply has finished playing. Sending a message earlier cuts the
+// reply short, which only matters while the voice is on.
+function checkPanelClaim(spoken) {
+  if (turn.nudged || turn.showedDoc || !state.client || pending.size) return;
+  if (state.interaction === 'IN_PROGRESS') return; // a thinking model may still be about to call it
+  if (!spoken && state.settings.speaker) return;
+  if (!CLAIMS_PANEL.test(turn.text)) return;
+  turn.nudged = true;
+  trace('gemini claimed a panel document without making one', 'asked it to call show_in_panel');
+  state.client.sendText(PANEL_NUDGE);
+  setAwaiting(true);
+}
+
+// ---- Extended Thinking recovery ---------------------------------------
+// The Extended Thinking model hands harder questions to a background
+// reasoning step (the session reports IN_PROGRESS meanwhile). On some API keys
+// that step fails on Google's side: no tool call arrives, no error is sent,
+// the model just says "a system error occurred". Live tests reproduced it with
+// a bare setup message and nothing of DeepView's, so it cannot be fixed here.
+// What can be done: notice it at once, switch to the regular model, and ask
+// the user's question again.
+const FALLBACK_MODEL = 'gemini-3.8-live';
+const THINKING_FAILED =
+  /\b(system|internal|technical|unexpected)\s+(error|issue|problem|difficult\w*)\b|\ban error (has )?occurred\b|\bencountered an? (error|issue|problem)\b/i;
+const thinkingRun = { active: false, toolCalls: 0, text: '', recovering: false };
+
+// The failure is announced at the very start of a reply, as an apology or a
+// flat statement ("I'm sorry, but a system error occurred", "A system error
+// occurred, but…"). A reply that merely talks about errors on a page is not it.
+function looksLikeThinkingFailure(text) {
+  const opening = text.trimStart().slice(0, 160);
+  if (!THINKING_FAILED.test(opening)) return false;
+  return /\b(sorry|apologi[sz]e|unfortunately)\b/i.test(opening) || /^(a|an|there (was|is|has been) an?)\s/i.test(opening);
+}
+
+function watchThinkingRun(text) {
+  if (!thinkingRun.active || thinkingRun.toolCalls || thinkingRun.recovering) return;
+  if (thinkingSupport(state.settings.model) !== 'required') return;
+  thinkingRun.text += text;
+  if (looksLikeThinkingFailure(thinkingRun.text)) recoverFromThinkingFailure();
+}
+
+async function recoverFromThinkingFailure() {
+  thinkingRun.recovering = true;
+  const failedModel = state.settings.model;
+  const question = state.lastUserText.trim();
+  trace('extended thinking failed', `${failedModel}: background step returned an error; switching to ${FALLBACK_MODEL}`);
+  player.flush();
+  closeBubbles();
+  await saveSettings({ model: FALLBACK_MODEL });
+  addNote(
+    'Extended Thinking could not work this out: its background reasoning step failed on Google\'s side. ' +
+      'That happens with this API key even for a bare question, so it is not the page or DeepView. ' +
+      `Switched to Gemini 3.8 Live${question ? ' and asked again' : ''}. You can change the model back in Settings.`
+  );
+  const ok = await switchSession();
+  thinkingRun.recovering = false;
+  if (!ok || !state.client) return;
+  if (question) {
+    resetTurn();
+    state.client.sendText(question);
+    trace('asked again', `${question.length} chars`);
+    watchForSilence(question);
+    setAwaiting(true);
+  }
+}
+
+// Replaces the Gemini session with a fresh one (new model or settings) while
+// the microphone, screenshots and the panel carry on.
+async function switchSession() {
+  state.reconnecting = true;
+  renderStatus();
+  state.client?.close();
+  state.client = null;
+  for (const controller of pending.values()) controller.abort();
+  state.resumeHandle = null;
+  state.interaction = '';
+  thinkingRun.active = false;
+  try {
+    await connect();
+  } catch (error) {
+    stopSession();
+    state.error = `Disconnected: ${error.message}`;
+    addNote(state.error, { tone: 'error' });
+    renderStatus();
+    return false;
+  }
+  state.reconnecting = false;
+  renderStatus();
+  await primeSession(true);
+  return true;
+}
+
+// ---- a typed message that gets no reaction ----------------------------
+// Seen once in about 25 live runs: Gemini accepts a typed message and then
+// sends nothing at all, not even a filler. After a wait the message is sent
+// once more. Speech is left alone: silence can be the right answer to it.
+const silence = { timer: null, lastReaction: 0 };
+const timing = { silenceMs: 15000 };
+
+function watchForSilence(text) {
+  clearTimeout(silence.timer);
+  const client = state.client;
+  const sentAt = performance.now();
+  silence.timer = setTimeout(() => {
+    if (!state.active || state.client !== client || silence.lastReaction >= sentAt) return;
+    if (state.working || state.approvals || state.interaction === 'IN_PROGRESS') return;
+    trace('no reaction to a typed message', `asked again after ${Math.round(timing.silenceMs / 1000)}s`);
+    addQuietRow('No reply from Gemini yet, so the message was sent again');
+    client.sendText(text);
+    setAwaiting(true);
+  }, timing.silenceMs);
+}
+
+const VOICE_OFF_NOTICE =
+  '[Panel] The user turned spoken replies off and is reading your replies as text. Keep talking as usual, ' +
+  'but put anything longer than two sentences into show_in_panel so it is easy to read.';
+const VOICE_ON_NOTICE = '[Panel] The user turned spoken replies back on.';
+
+// What a new Gemini session needs to be told before the first question.
+async function primeSession(fresh) {
+  if (fresh) {
+    pageContext.lastKey = '';
+    if (!state.settings.speaker) state.client?.sendContext(VOICE_OFF_NOTICE);
+  }
+  await pushPageContext();
+}
+
+const STOPPED_WAITING ='Gemini stopped waiting for this: it heard speech or background sound.';
 
 function deliverLateResult(name, result) {
   const body = typeof result.page === 'string' ? result.page : typeof result.text === 'string' ? result.text : JSON.stringify(result);
@@ -707,7 +888,7 @@ function deliverLateResult(name, result) {
 // The whole page's text goes to Gemini when a session starts and whenever the
 // page changes, so a question about the page can be answered straight away
 // instead of depending on a tool call surviving the conversation.
-const pageContext = { timer: null, lastKey: '', running: false, again: false };
+const pageContext = { timer: null, lastKey: '', queue: Promise.resolve() };
 
 function schedulePageContext(delay = 1500) {
   if (!state.active || !state.settings.autoContext) return;
@@ -715,14 +896,16 @@ function schedulePageContext(delay = 1500) {
   pageContext.timer = setTimeout(pushPageContext, delay);
 }
 
-async function pushPageContext() {
+// Resolves once the page has been read and, if it changed, sent. Requests run
+// one after another, so a caller that waits knows the page went out first.
+function pushPageContext() {
   clearTimeout(pageContext.timer);
+  pageContext.queue = pageContext.queue.then(sharePage, sharePage);
+  return pageContext.queue;
+}
+
+async function sharePage() {
   if (!state.active || !state.settings.autoContext) return;
-  if (pageContext.running) {
-    pageContext.again = true;
-    return;
-  }
-  pageContext.running = true;
   try {
     const tab = await resolveTab();
     if (!tab || tab.status === 'loading') return; // the load's "complete" event schedules another try
@@ -735,12 +918,6 @@ async function pushPageContext() {
   } catch {
     // Browser pages, blocked sites and pages that cannot be scripted are not
     // shared; screenshots and the tools still say what can be said.
-  } finally {
-    pageContext.running = false;
-    if (pageContext.again) {
-      pageContext.again = false;
-      schedulePageContext(300);
-    }
   }
 }
 
@@ -760,8 +937,11 @@ async function sendUserText(text) {
   log.scrollTop = log.scrollHeight;
   player.flush();
   runner.noteUserInput();
+  resetTurn();
+  state.lastUserText = text;
   state.client.sendText(text);
   trace('user typed', `${text.length} chars`);
+  watchForSilence(text);
   setAwaiting(true);
   return true;
 }
@@ -779,6 +959,7 @@ function syncThinkingRow() {
   $('thinkingRow').hidden = support === 'none';
   $('thinkingDefault').hidden = $('thinkingDefault').disabled = support === 'required';
   if (support === 'required' && !$('thinking').value) $('thinking').value = 'low';
+  $('modelHint').hidden = support !== 'required';
 }
 
 function openSettings(notice = '') {
@@ -857,12 +1038,7 @@ function wire() {
     await saveSettings({ speaker: !state.settings.speaker });
     if (!state.settings.speaker) player.flush();
     trace('voice replies', state.settings.speaker ? 'on' : 'off');
-    state.client?.sendContext(
-      state.settings.speaker
-        ? '[Panel] The user turned spoken replies back on.'
-        : '[Panel] The user turned spoken replies off and is reading your replies as text. Keep talking as usual, ' +
-            'but put anything longer than two sentences into show_in_panel so it is easy to read.'
-    );
+    state.client?.sendContext(state.settings.speaker ? VOICE_ON_NOTICE : VOICE_OFF_NOTICE);
     renderStatus();
   });
 
@@ -953,6 +1129,6 @@ async function init() {
 }
 
 // Handle for debugging from the panel's DevTools console, and for the tests.
-globalThis.deepview = { state, runner, vision, pushPageContext, diag };
+globalThis.deepview = { state, runner, vision, pushPageContext, diag, timing };
 
 init();

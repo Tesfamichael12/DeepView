@@ -42,6 +42,8 @@ Other controls:
 - **Microphone** button: mute and unmute. You can keep typing while muted.
 - **Speaker** button: turn spoken replies off and read them instead. Gemini is told, and puts longer answers in the panel.
 - **Eye** button: stop or resume sending screenshots. Page reading still works without them.
+- **Replies** are rendered as Markdown too, since Gemini sometimes speaks in headings and bullet points.
+- **Safety nets**: if Gemini says it put something in the panel without doing so, DeepView asks it for the document once the reply ends. A typed message that gets no reaction at all for 15 seconds is sent once more.
 - **Documents**: for anything detailed (a step-by-step brief, a comparison, a table) Gemini writes a formatted Markdown card into the panel and speaks only a summary. The Markdown is rendered with [marked](https://marked.js.org) and cleaned with [DOMPurify](https://github.com/cure53/DOMPurify), both bundled in `lib/vendor`; images and raw HTML are never rendered.
 - **Settings → Copy diagnostics**: a record of recent tool calls, errors and connection events (no API key, page text or typed text). Paste it into a bug report.
 - **What DeepView sees**: the last screenshot that was sent.
@@ -99,9 +101,17 @@ python3 test/run_tests.py
 
 The suite loads the extension in headless Chromium, runs every tool against `test/fixture.html`, then runs a full session against a mock Gemini Live server. It needs a Chromium build (branded Chrome no longer accepts `--load-extension`); it picks up Playwright's by default, or pass a path as the first argument.
 
+To see what the real model does, run the live check. It uses the extension's own client, tools and prompt, asks one question about a made-up course page and prints every message Gemini sends (a few thousand tokens per run):
+
+```
+GEMINI_API_KEY=... node test/live_check.mjs
+GEMINI_API_KEY=... MODEL=gemini-3.8-live-extended-thinking THINK=high node test/live_check.mjs
+```
+
 ## Known limits
 
-- **The automated tests talk to a mock Gemini server**, not the real one. Model-specific rules (which models need a thinking level, which run tools asynchronously) come from Google's documentation. If Gemini rejects a session, the reason is shown in the panel.
+- **Extended Thinking may not work with your API key.** That model hands harder questions to a background reasoning step. In live tests on 25 Nov 2026 the step failed every time it ran (13 of 13), even with a bare setup and no tools: no tool call, no error message, the model only says "a system error occurred". DeepView cannot fix that; it notices the failure, switches to Gemini 3.8 Live, saves that choice and asks the question again. Switch back in Settings to try it again later.
+- **The automated suite talks to a mock Gemini server.** What Gemini itself does (whether it calls a tool, what it says when something fails) only shows against the real API: use `test/live_check.mjs` for that. On 25 Nov 2026 the setup messages for both 3.8 models, blocking tool calls, page context, panel documents and the Extended Thinking recovery were checked this way.
 - **Clicks and keys are scripted events**, not real input. That covers ordinary sites, but not file pickers, menus that open only on CSS `:hover`, drag and drop, or canvas apps such as Google Docs. Using `chrome.debugger` for input would fix this at the cost of Chrome's "is debugging this browser" banner.
 - **Speaker echo interrupts Gemini.** Whenever Gemini hears sound it stops what it is doing, including a tool call in progress. Without headphones its own voice can come back through the microphone and do this. While a tool runs the microphone sends silence, so a page read can no longer be cut off this way; during speech, headphones still help.
 - **PDFs** open in Chrome's viewer, whose text extensions cannot read; Gemini sees them only through screenshots.

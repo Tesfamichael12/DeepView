@@ -79,6 +79,7 @@ class MockLive:
         self.audio_mime = None
         self.video_frames = 0
         self.last_audio = None
+        self.order = []  # "setup", "context", "text", "toolResponse", in arrival order
         self.contexts = []  # clientContent messages (page context, late results)
 
     def context_texts(self):
@@ -90,10 +91,12 @@ class MockLive:
             async for raw in ws:
                 message = json.loads(raw)
                 if "setup" in message:
+                    self.order.append("setup")
                     self.setups.append(message["setup"])
                     await self.send({"setupComplete": {}})
                     continue
                 if "clientContent" in message:
+                    self.order.append("context")
                     self.contexts.append(message["clientContent"])
                     continue
                 realtime = message.get("realtimeInput") or {}
@@ -104,6 +107,7 @@ class MockLive:
                 elif "video" in realtime:
                     self.video_frames += 1
                 else:
+                    self.order.append("text" if "text" in realtime else "toolResponse")
                     await self.events.put(message)
         except Exception:
             pass
@@ -449,7 +453,7 @@ async def main():
         await mock.send({"serverContent": {"modelTurn": {"parts": [{"inlineData": {"mimeType": "audio/pcm;rate=24000", "data": pcm_tone(0.3)}}]}}})
         await mock.send({"serverContent": {"outputTranscription": {"text": "a shop page."}}})
         await mock.send({"serverContent": {"turnComplete": True}})
-        await until("() => [...document.querySelectorAll('.msg.ai .text')].some(n => n.textContent === 'This is a shop page.')", 5000)
+        await until("() => [...document.querySelectorAll('.msg.ai .text')].some(n => n.textContent.trim() === 'This is a shop page.')", 5000)
         check("reply transcript is shown as one message", True)
         check("typed message and tool row are shown", await panel.locator(".msg.user .text", has_text="what is on this page").count() == 1 and await panel.locator(".tool[data-state=done]").count() >= 1)
 
@@ -518,6 +522,88 @@ async def main():
         await panel.click("#speakerBtn")
         await until("() => deepview.state.settings.speaker === true", 3000)
 
+        async def quiet(seconds=0.5):
+            await asyncio.sleep(seconds)
+            return mock.events.empty()
+
+        async def say(text):
+            await mock.send({"serverContent": {"outputTranscription": {"text": text}}})
+
+        # Gemini's own replies are rendered as Markdown.
+        await panel.fill("#textInput", "list them")
+        await panel.press("#textInput", "Enter")
+        await mock.next_event()
+        await say("## Highlights\n\n* first point\n")
+        await say("* second **point**")
+        await mock.send({"serverContent": {"generationComplete": True, "turnComplete": True}})
+        reply = panel.locator(".msg.ai .md").last
+        await reply.locator("li").nth(1).wait_for(timeout=3000)
+        check("a reply that contains Markdown is rendered as Markdown", await reply.locator("h2").inner_text() == "Highlights" and await reply.locator("li").count() == 2 and await reply.locator("strong").count() == 1)
+
+        # A typed message that Gemini does not react to at all is sent once more.
+        await panel.evaluate("deepview.timing.silenceMs = 700")
+        await panel.fill("#textInput", "are you there")
+        await panel.press("#textInput", "Enter")
+        first = await mock.next_event()
+        again = await mock.next_event(timeout=4)
+        check("a typed message that gets no reaction is sent once more", first == again == {"realtimeInput": {"text": "are you there"}} and await panel.locator(".tool", has_text="sent again").count() == 1, json.dumps(again))
+        check("and only once", await quiet(1.2))
+        await say("Yes, I am here.")
+        await mock.send({"serverContent": {"generationComplete": True, "turnComplete": True}})
+        await panel.fill("#textInput", "good")
+        await panel.press("#textInput", "Enter")
+        await mock.next_event()
+        await say("Glad to hear it.")
+        await mock.send({"serverContent": {"generationComplete": True, "turnComplete": True}})
+        check("a message that is answered is not sent again", await quiet(1.2))
+        await panel.evaluate("deepview.timing.silenceMs = 15000")
+
+        # Safety net: a claimed panel document that was never made.
+        await panel.fill("#textInput", "highlights please")
+        await panel.press("#textInput", "Enter")
+        await mock.next_event()
+        await say("Here is the gist. I've put the key highlights ")
+        await say("in the side panel for you.")
+        await mock.send({"serverContent": {"generationComplete": True}})
+        check("voice on: the reply is not cut short to ask for the missing document", await quiet())
+        await mock.send({"serverContent": {"turnComplete": True}})
+        event = await mock.next_event()
+        check("a claimed but missing panel document is asked for once the reply ends", event.get("realtimeInput", {}).get("text", "").startswith("[Panel] You said you put something in the panel"), json.dumps(event)[:200])
+        await mock.send({"toolCall": {"functionCalls": [{"id": "call-nudged", "name": "show_in_panel", "args": {"title": "Highlights", "markdown": "- one\n- two"}}]}})
+        await mock.next_event()
+        await say("It is there now, in the panel.")
+        await mock.send({"serverContent": {"generationComplete": True, "turnComplete": True}})
+        check("the reminder is sent only once per request", await quiet())
+
+        await panel.fill("#textInput", "and the details")
+        await panel.press("#textInput", "Enter")
+        await mock.next_event()
+        await say("I'll put the details in the panel in a moment.")
+        await mock.send({"serverContent": {"generationComplete": True, "turnComplete": True}})
+        check("a promise to use the panel is not treated as a claim", await quiet())
+
+        await panel.fill("#textInput", "go on")
+        await panel.press("#textInput", "Enter")
+        await mock.next_event()
+        await mock.send({"toolCall": {"functionCalls": [{"id": "call-real", "name": "show_in_panel", "args": {"markdown": "Details"}}]}})
+        await mock.next_event()
+        await say("I've put the details in the panel.")
+        await mock.send({"serverContent": {"generationComplete": True, "turnComplete": True}})
+        check("no reminder when the document was really shown", await quiet())
+
+        await panel.click("#speakerBtn")
+        await until("() => deepview.state.settings.speaker === false", 3000)
+        await panel.fill("#textInput", "summary in the panel")
+        await panel.press("#textInput", "Enter")
+        await mock.next_event()
+        await say("I've outlined everything for you in the panel.")
+        await mock.send({"serverContent": {"generationComplete": True}})
+        event = await mock.next_event()
+        check("voice off: the missing document is asked for as soon as the reply is generated", event.get("realtimeInput", {}).get("text", "").startswith("[Panel] You said"), json.dumps(event)[:200])
+        await mock.send({"serverContent": {"turnComplete": True}})
+        await panel.click("#speakerBtn")
+        await until("() => deepview.state.settings.speaker === true", 3000)
+
         # Gemini drops a running call when it hears sound. A finished read must
         # still reach it, as context, and the dropped call must not be answered.
         contexts_before = len(mock.contexts)
@@ -561,7 +647,8 @@ async def main():
         check("Stop ends the session", not await panel.evaluate("deepview.state.active"))
 
         sessions = len(mock.setups)
-        await panel.evaluate("() => { deepview.state.settings.model = 'gemini-3.8-live-extended-thinking'; }")
+        contexts_before = len(mock.contexts)
+        await panel.evaluate("() => { deepview.state.settings.model = 'gemini-3.8-live-extended-thinking'; deepview.state.settings.speaker = false; }")
         await panel.click("#sessionBtn")
         for _ in range(60):
             if len(mock.setups) > sessions:
@@ -572,10 +659,44 @@ async def main():
         check("Extended Thinking: a thinking level is sent", thinking.get("model") == "models/gemini-3.8-live-extended-thinking" and thinking.get("generationConfig", {}).get("thinkingConfig") == {"thinkingLevel": "LOW", "includeThoughts": True}, json.dumps(thinking.get("generationConfig")))
         check("Extended Thinking: tools are declared non-blocking", bool(declarations) and all(d.get("behavior") == "NON_BLOCKING" for d in declarations))
         await until("() => deepview.state.active === true", 8000)
+        for _ in range(40):
+            if any(t.startswith("[Page context]") for t in mock.context_texts()[contexts_before:]):
+                break
+            await asyncio.sleep(0.1)
+        check("a session that starts with the voice off tells Gemini so", any(t.startswith("[Panel] The user turned spoken replies off") for t in mock.context_texts()[contexts_before:]))
+
+        # Extended Thinking's background step fails on Google's side (seen in
+        # live tests): no tool call, no error message, only a spoken apology.
+        # DeepView must notice, switch to the regular model and ask again.
+        sessions = len(mock.setups)
+        await panel.fill("#textInput", "explain this module in depth")
+        await panel.press("#textInput", "Enter")
+        await mock.next_event()
+        await say("Let me pull together those key highlights for you.")
+        await mock.send({"serverContent": {"generationComplete": True, "turnComplete": True, "interactionStatus": "IN_PROGRESS"}})
+        await panel.locator("#thinkingBar:not([hidden])").wait_for(timeout=3000)
+        await say("I am sorry, but ")
+        await say("a system error occurred.")
+        for _ in range(80):
+            if len(mock.setups) > sessions:
+                break
+            await asyncio.sleep(0.1)
+        fallback = mock.setups[-1]
+        check("a failed Extended Thinking step switches to the regular model", len(mock.setups) > sessions and fallback.get("model") == "models/gemini-3.8-live" and "thinkingConfig" not in fallback.get("generationConfig", {}) and all(d.get("behavior") == "BLOCKING" for d in fallback["tools"][0]["functionDeclarations"]), json.dumps(fallback.get("model")))
+        event = await mock.next_event()
+        check("the question is asked again in the new session", event == {"realtimeInput": {"text": "explain this module in depth"}}, json.dumps(event)[:200])
+        tail = mock.order[len(mock.order) - mock.order[::-1].index("setup"):]
+        check("the new session gets the page before the question", "context" in tail and "text" in tail and tail.index("context") < tail.index("text"), str(tail))
+        check("the switch is saved and explained in the panel", await panel.evaluate("deepview.state.settings.model") == "gemini-3.8-live" and await panel.locator(".note", has_text="Extended Thinking could not work this out").count() == 1)
+        await say("This module is about evaluating an agent.")
+        await mock.send({"serverContent": {"generationComplete": True, "turnComplete": True}})
+        await asyncio.sleep(0.3)
+        check("the session carries on with the regular model", await panel.evaluate("deepview.state.active && !deepview.state.reconnecting") and len(mock.setups) == sessions + 1)
+
         await panel.click("#sessionBtn")
         await until("() => deepview.state.active === false", 5000)
         diagnostics = "\n".join(await panel.evaluate("deepview.diag"))
-        check("diagnostics record tool calls, failures and cancellations", all(s in diagnostics for s in ["tool call get_page_snapshot", "tool show_in_panel ok", "gemini: cancelled tool calls", "connecting"]), diagnostics[-600:])
+        check("diagnostics record tool calls, failures and cancellations", all(s in diagnostics for s in ["tool call get_page_snapshot", "tool show_in_panel ok", "gemini: cancelled tool calls", "connecting", "extended thinking failed", "gemini claimed a panel document without making one"]), diagnostics[-600:])
         check("diagnostics never contain the API key or typed text", "test-key" not in diagnostics and "what is on this page" not in diagnostics)
         check("no errors in the panel", not panel_errors, "; ".join(panel_errors)[:500])
 
