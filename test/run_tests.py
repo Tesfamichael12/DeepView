@@ -306,6 +306,31 @@ async def main():
         await run("select_option", {"ref": plan, "option": "pro"})
         check("select_option matches case-insensitively", await seen("document.getElementById('plan').value") == "Pro")
 
+        # A long option is clipped in the outline; the model then passes back the
+        # clipped text (sometimes mangled) or guesses the ending.
+        failure = ref_of(outline, 'select "What kind of failure"')
+        check("long options are clipped in the outline", "A cache keeps an answer steered by injected instructions long after t…" in outline, outline)
+        for attempt in [
+            "A cache keeps an answer steered by inje…",
+            "A cache keeps an answer steered by inje...",
+            "A cache keeps an answer steered by injeâ¦",
+            'A cache keeps an answer steered by inje\\"`',
+            "A cache keeps an answer steered by injected context",
+            "steered by injected instructions",
+        ]:
+            await seen("document.getElementById('failure').selectedIndex = 0")
+            picked = await run("select_option", {"ref": failure, "option": attempt})
+            check(f"select_option accepts: {attempt}", await seen("document.getElementById('failure').selectedIndex") == 4, json.dumps(picked)[:200])
+        vague = await run("select_option", {"ref": failure, "option": "cache"})
+        check("an ambiguous option is refused with the full labels", "several options" in vague.get("error", "") and "long after the page that planted them is gone" in vague["error"], json.dumps(vague)[:400])
+        await panel.evaluate("() => deepview.runner.noteUserInput()")
+        errors = [(await run("select_option", {"ref": failure, "option": "no such thing"})).get("error", "") for _ in range(5)]
+        check("a failed select lists every option in full", "The options are:" in errors[0] and "long after the page that planted them is gone" in errors[0], errors[0][:300])
+        check("a repeated failure is called out, then refused", "Failed attempt 2" in errors[1] and errors[3].startswith("Not attempted") and errors[4].startswith("Not attempted"), json.dumps(errors)[:600])
+        await panel.evaluate("() => deepview.runner.noteUserInput()")
+        again = await run("select_option", {"ref": failure, "option": "Writes stop"})
+        check("after the user speaks, the action is tried again", "result" in again and await seen("document.getElementById('failure').selectedIndex") == 2, json.dumps(again)[:200])
+
         search = ref_of(outline, 'input[text] "Search products"')
         await run("type_text", {"ref": search, "text": "headphones", "submit": True})
         check("submit=true submits the form", await seen("window.seen.submits") == ["search"] and await seen("document.getElementById('q').value") == "headphones")

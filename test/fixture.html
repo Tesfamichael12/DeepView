@@ -48,6 +48,14 @@
 
     <button id="danger">Delete account</button>
 
+    <select id="failure" aria-label="What kind of failure">
+      <option value="">Pick a failure mode …</option>
+      <option>A cache hit skips the audit trail</option>
+      <option>Writes stop invalidating a cache</option>
+      <option>A cached result outlives its recompute</option>
+      <option>A cache keeps an answer steered by injected instructions long after the page that planted them is gone</option>
+    </select>
+
     <my-widget></my-widget>
 
     <iframe src="http://localhost:__PORT__/frame.html" title="Embedded offer" width="400" height="120"></iframe>

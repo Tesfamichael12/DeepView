@@ -171,7 +171,10 @@ function closeBubbles() {
   bubbles.user = bubbles.ai = null;
 }
 
-function addToolCard(label) {
+// `key` identifies the action (tool plus target). When the same action fails
+// again right after failing, the earlier row is updated with a count instead
+// of the log filling up with copies.
+function addToolCard(label, key) {
   closeBubbles();
   const row = el('div', 'tool');
   row.dataset.state = 'running';
@@ -184,10 +187,23 @@ function addToolCard(label) {
     mark.textContent = symbol;
     if (message) row.append(el('span', 'error', clip(message, 220)));
   };
+  const fail = (message) => {
+    const previous = row.previousElementSibling;
+    if (previous?.dataset.state === 'failed' && previous.dataset.key === key) {
+      row.remove();
+      const count = Number(previous.dataset.count || 1) + 1;
+      previous.dataset.count = String(count);
+      previous.querySelector('.label').textContent = `${text.textContent} (failed ${count} times)`;
+      previous.querySelector('.error').textContent = clip(message, 220);
+      return;
+    }
+    row.dataset.key = key;
+    finish('failed', '✕', message);
+  };
   return {
     setLabel: (value) => (text.textContent = value),
     done: () => finish('done', '✓'),
-    fail: (message) => finish('failed', '✕', message),
+    fail,
     cancel: () => finish('failed', '–', 'Cancelled'),
   };
 }
@@ -332,7 +348,10 @@ const liveHandlers = {
     player.flush();
     bubbles.ai = null;
   },
-  onInputTranscript: (text) => appendTranscript('user', text),
+  onInputTranscript: (text) => {
+    runner.noteUserInput();
+    appendTranscript('user', text);
+  },
   onOutputTranscript: (text) => appendTranscript('ai', text),
   onTurnComplete: closeBubbles,
   onToolCall: (calls) => {
@@ -477,7 +496,7 @@ async function handleToolCalls(calls) {
   for (const call of calls) {
     const controller = new AbortController();
     pending.set(call.id, controller);
-    const card = addToolCard(describeCall(call.name, call.args));
+    const card = addToolCard(describeCall(call.name, call.args), `${call.name}:${call.args?.ref ?? ''}`);
     state.working++;
     renderStatus();
     try {
@@ -509,6 +528,7 @@ async function sendUserText(text) {
   addMessage('user', text);
   log.scrollTop = log.scrollHeight;
   player.flush();
+  runner.noteUserInput();
   state.client.sendText(text);
   return true;
 }
@@ -610,6 +630,7 @@ function wire() {
   for (const button of document.querySelectorAll('.modes button')) {
     button.addEventListener('click', async () => {
       await saveSettings({ mode: button.dataset.mode });
+      runner.noteUserInput(); // what was refused a moment ago may be allowed now
       renderModes();
     });
   }
