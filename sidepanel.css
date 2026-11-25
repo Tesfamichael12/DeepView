@@ -505,6 +505,54 @@ a { color: var(--point); }
   to { transform: rotate(360deg); }
 }
 
+/* Shown while Gemini is working out a reply. */
+.thinking {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 2px 7px;
+  padding: 7px 14px;
+  font-size: 12.5px;
+  color: var(--muted);
+  animation: rise 180ms ease-out;
+}
+
+.thinking .spark {
+  color: var(--act);
+  font-size: 14px;
+  display: inline-block;
+  animation: spin 2.4s linear infinite;
+}
+
+.thinking .word {
+  color: var(--act);
+  font-weight: 600;
+  background: linear-gradient(90deg, var(--act) 30%, var(--muted) 50%, var(--act) 70%) 0 0 / 300% 100%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  -webkit-text-fill-color: transparent;
+  animation: shimmer 2.2s linear infinite;
+}
+
+.thinking .time { font-variant-numeric: tabular-nums; }
+
+.thinking .detail {
+  flex-basis: 100%;
+  padding-left: 21px;
+  font-style: italic;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+@keyframes shimmer {
+  to { background-position: -300% 0; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .thinking .spark, .thinking .word { animation: none; }
+}
+
 .note {
   font-size: 12.5px;
   color: var(--muted);

@@ -56,6 +56,13 @@
     </div>
   </main>
 
+  <div id="thinkingBar" class="thinking" role="status" hidden>
+    <span class="spark" aria-hidden="true">✻</span>
+    <span id="thinkingWord" class="word">Thinking…</span>
+    <span id="thinkingTime" class="time"></span>
+    <span id="thinkingDetail" class="detail" hidden></span>
+  </div>
+
   <footer class="composer">
     <form id="textForm" class="field">
       <input id="textInput" type="text" autocomplete="off" placeholder="Type a message" aria-label="Message">
@@ -127,6 +134,13 @@
         <option value="light">Light</option>
         <option value="dark">Dark</option>
       </select>
+
+      <label class="check" for="autoContext">
+        <input id="autoContext" type="checkbox">
+        <span>Share the page's text automatically
+          <span class="hint">Gemini gets the whole page, embedded frames included, when a session starts and whenever the page changes, so it can answer right away.</span>
+        </span>
+      </label>
 
       <label class="check" for="confirmRisky">
         <input id="confirmRisky" type="checkbox">

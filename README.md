@@ -44,6 +44,8 @@ Other controls:
 - **What DeepView sees**: the last screenshot that was sent.
 - **Settings → blocked sites**: domains where screenshots, reading and actions are all refused.
 - **Settings → Thinking depth**: shown for models that take one. Gemini 3.8 Live Extended Thinking requires a level (Low is the default); plain Gemini 3.8 Live does not accept one.
+- **Settings → Share the page's text automatically** (on by default): Gemini gets the full text of the page, embedded frames included, when a session starts and whenever the page changes, so it can answer about the page without a tool call first.
+- **Thinking line**: above the message box while Gemini works out a reply, with the time taken so far and, for Extended Thinking, the title of its current thought.
 - **Settings → Appearance**: follow the system, or force light or dark. The panel background is the colour of Chrome's own side-panel header (the strip with the close button), which an extension cannot restyle. If that strip and the panel differ on your machine, pick the matching theme here.
 
 ## How the page is read
@@ -63,6 +65,8 @@ main:
 ```
 
 The model addresses elements by ref (`click("4")`). Long pages are split into parts, `find_in_page` searches the whole outline, and `get_element_html` returns raw HTML for a single element when the outline is not enough. Password and payment field values are never included.
+
+`read_page_text` and the automatic page context read the text of every frame, not only the top document: learning platforms, document viewers and many apps show their content inside an embedded frame. Every call into a page has a 15-second limit, so a frozen page produces an explicit error rather than a silence.
 
 ## Files
 
@@ -95,6 +99,8 @@ The suite loads the extension in headless Chromium, runs every tool against `tes
 
 - **The automated tests talk to a mock Gemini server**, not the real one. Model-specific rules (which models need a thinking level, which run tools asynchronously) come from Google's documentation. If Gemini rejects a session, the reason is shown in the panel.
 - **Clicks and keys are scripted events**, not real input. That covers ordinary sites, but not file pickers, menus that open only on CSS `:hover`, drag and drop, or canvas apps such as Google Docs. Using `chrome.debugger` for input would fix this at the cost of Chrome's "is debugging this browser" banner.
+- **Speaker echo interrupts Gemini.** Whenever Gemini hears sound it stops what it is doing, including a tool call in progress. Without headphones its own voice can come back through the microphone and do this. DeepView hands over the result of a read that was cut off and says so in the panel, but headphones avoid the problem.
+- **PDFs** open in Chrome's viewer, whose text extensions cannot read; Gemini sees them only through screenshots.
 - **Browser-internal pages** (`chrome://`, the Web Store) cannot be read or controlled by any extension.
 - **The API key travels in the WebSocket URL**, which is how the Live API authenticates a browser client. Fine for personal use; a published extension should mint ephemeral tokens from a small backend instead.
 - **Web pages can try to instruct the model** (prompt injection). The approval modes, the risky-action rule and the blocked-sites list limit what such text can cause, but Auto mode acts on any page without a prompt. Use Ask on sites that show other people's content, such as webmail.
