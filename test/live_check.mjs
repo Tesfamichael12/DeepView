@@ -91,9 +91,9 @@ function toolResult(name, args) {
     case 'get_page_snapshot':
       return { result: { page: `Page: TRP\nURL: https://trp.example.com/modules/4\nScroll: 0% (0px of 9000px)\nInteractive elements: 3\n---\nmain:\n  h1 Module 4: The Ivy Delivery Challenge\n  [1] link "Download packet" href=/packet.zip\n  [2] button "Mark as started"\n  [3] link "Next module" href=/modules/5\n  text ${clip(page, 6000)}` } };
     case 'read_page_text': {
-      const parts = Math.ceil(page.length / 20000);
+      const parts = Math.ceil(page.length / 40000);
       const part = Math.min(Math.max(1, Number(args?.part) || 1), parts);
-      return { result: { title: 'TRP', url: 'https://trp.example.com/modules/4', part, parts, text: page.slice((part - 1) * 20000, part * 20000) } };
+      return { result: { title: 'TRP', url: 'https://trp.example.com/modules/4', part, parts, text: page.slice((part - 1) * 40000, part * 40000) } };
     }
     case 'find_in_page':
       return { result: { matches: 1, lines: clip(page, 400) } };

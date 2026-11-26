@@ -464,14 +464,19 @@ function renderPreview(dataUrl, kind) {
 const liveHandlers = {
   onAudio: (base64, mimeType) => {
     silence.lastReaction = performance.now();
+    if (thinkingRun.muted) return; // the rest of a line that is being left out
     clearTimeout(thinking.arm);
     if (state.awaiting) setAwaiting(false);
     const rate = Number(/rate=(\d+)/.exec(mimeType)?.[1]) || 24000;
-    if (state.settings.speaker) player.play(base64ToBuffer(base64), rate);
+    if (!state.settings.speaker) return;
+    if (thinkingRun.hold) heldAudio.push([base64ToBuffer(base64), rate]);
+    else player.play(base64ToBuffer(base64), rate);
   },
   onInterrupted: () => {
     trace('gemini: interrupted (it heard speech or sound)');
     player.flush();
+    heldAudio.length = 0;
+    thinkingRun.hold = false;
     bubbles.ai = null;
   },
   onInputTranscript: (text) => {
@@ -485,6 +490,7 @@ const liveHandlers = {
   },
   onOutputTranscript: (text) => {
     silence.lastReaction = performance.now();
+    if (thinkingRun.muted) return;
     clearTimeout(thinking.arm);
     if (state.awaiting) setAwaiting(false);
     appendTranscript('ai', text);
@@ -497,7 +503,7 @@ const liveHandlers = {
     trace('turn complete');
     closeBubbles();
     setAwaiting(false);
-    thinkingRun.text = ''; // each filler or answer is judged on its own
+    endUtterance();
     checkPanelClaim(true);
   },
   onThought: (text) => {
@@ -508,16 +514,19 @@ const liveHandlers = {
     silence.lastReaction = performance.now();
     if (status !== state.interaction) trace(`gemini status ${status}`);
     state.interaction = status;
-    if (status === 'IN_PROGRESS' && !thinkingRun.active) Object.assign(thinkingRun, { active: true, toolCalls: 0, text: '' });
+    if (status === 'IN_PROGRESS' && !thinkingRun.active) beginThinkingRun();
     if (status === 'IDLE') {
-      thinkingRun.active = false;
+      endThinkingRun();
       setAwaiting(false); // the model is done, whatever was pending
       checkPanelClaim(true);
     } else renderStatus();
   },
   onToolCall: (calls) => {
     silence.lastReaction = performance.now();
-    if (thinkingRun.active) thinkingRun.toolCalls += calls.length;
+    if (thinkingRun.active) {
+      thinkingRun.toolCalls += calls.length;
+      thinkingRun.actions += calls.filter((call) => !SAFE_TO_REPEAT.has(call.name)).length;
+    }
     toolQueue = toolQueue.then(() => handleToolCalls(calls)).catch((error) => console.error('[DeepView]', error));
   },
   onToolCallCancellation: (ids) => {
@@ -598,7 +607,8 @@ function stopSession() {
   closeBubbles();
   state.playing = false;
   state.interaction = '';
-  thinkingRun.active = thinkingRun.recovering = false;
+  resetThinkingRun();
+  thinkingRun.recovering = false;
   clearTimeout(silence.timer);
   clearTimeout(pageContext.timer);
   renderPreview(null, 'idle');
@@ -705,6 +715,7 @@ async function handleToolCalls(calls) {
       if (response.error) card.fail(response.error);
       else card.done();
       if (call.name === 'show_in_panel' && !response.error) turn.showedDoc = true;
+      thinkingRun.lastToolFailed = Boolean(response.error);
       // Answer each call as soon as it finishes: a model that runs tools
       // asynchronously keeps going in the meantime and wants results early.
       if (client && state.client === client) {
@@ -732,15 +743,27 @@ function resetTurn() {
   turn.showedDoc = turn.nudged = false;
 }
 
-// "I've put / placed / outlined … in the panel", but not "I'll put …" or
-// "let me put …", which are promises a tool call may still follow.
-const CLAIMS_PANEL = new RegExp(
-  "(?<!\\b(?:will|to|can|could|would|shall|me|us)\\s|'ll\\s)" +
-    '\\b(put|placed|added|outlined|listed|written|wrote|summari[sz]ed|laid out|broken down|organi[sz]ed|shown|' +
-    'displayed|included|detailed|prepared|created|compiled|gathered|pulled together)\\b' +
-    '[^.?!]{0,120}\\b(in|into|on|to) (the|your) (side[ -]?)?panel\\b',
-  'i'
-);
+const IN_PANEL = '(?:in|into|on|to) (?:the|your) (?:side[ -]?)?panel\\b';
+const CLAIMS_PANEL = [
+  // "I've put / placed / outlined … in the panel", but not "I'll put …" or
+  // "let me put …", which are promises a tool call may still follow.
+  new RegExp(
+    "(?<!\\b(?:will|to|can|could|would|shall|me|us)\\s|'ll\\s)" +
+      '\\b(put|placed|added|outlined|listed|written|wrote|summari[sz]ed|laid out|broken down|organi[sz]ed|shown|' +
+      'displayed|included|detailed|prepared|created|compiled|gathered|pulled together)\\b' +
+      '[^.?!]{0,120}\\b' + IN_PANEL,
+    'i'
+  ),
+  // "The details are in the panel", "it's all in the side panel" (seen live).
+  new RegExp(
+    "\\b(?:(?:details?|summary|breakdown|highlights|overview|list|steps|guide|brief|rest|everything|notes|answer|" +
+      "information|comparison|table|document|write-?up|version|it|they|that|those|all)\\s+(?:is|are)|it's|they're|that's|everything's)\\s+" +
+      '(?:(?:now|all|also|available|ready|there|laid out|written up|waiting for you)\\s+){0,3}' + IN_PANEL,
+    'i'
+  ),
+  // "You can find the full version in the panel"
+  new RegExp("\\byou can (?:find|see|read)\\b[^.?!]{0,80}\\b" + IN_PANEL, 'i'),
+];
 const PANEL_NUDGE =
   '[Panel] You said you put something in the panel, but show_in_panel was not called, so the panel is empty. ' +
   'Call show_in_panel now with that content, then say only that it is there now.';
@@ -751,27 +774,96 @@ function checkPanelClaim(spoken) {
   if (turn.nudged || turn.showedDoc || !state.client || pending.size) return;
   if (state.interaction === 'IN_PROGRESS') return; // a thinking model may still be about to call it
   if (!spoken && state.settings.speaker) return;
-  if (!CLAIMS_PANEL.test(turn.text)) return;
+  if (!CLAIMS_PANEL.some((claim) => claim.test(turn.text))) return;
   turn.nudged = true;
   trace('gemini claimed a panel document without making one', 'asked it to call show_in_panel');
   state.client.sendText(PANEL_NUDGE);
   setAwaiting(true);
 }
 
-// ---- Extended Thinking recovery ---------------------------------------
+// ---- Extended Thinking: failures and slowness ---------------------------
 // The Extended Thinking model hands harder questions to a background
-// reasoning step (the session reports IN_PROGRESS meanwhile). On some API keys
-// that step fails on Google's side: no tool call arrives, no error is sent,
-// the model just says "a system error occurred". Live tests reproduced it with
-// a bare setup message and nothing of DeepView's, so it cannot be fixed here.
-// What can be done: notice it at once, switch to the regular model, and ask
-// the user's question again.
+// reasoning step (the session reports IN_PROGRESS meanwhile). In live tests
+// that step was unreliable on Google's side: 20 of 20 runs from a test client
+// failed with no tool call and no error message, the model only saying "a
+// system error occurred", even with a bare setup and nothing of DeepView's.
+// In the one real session where it did run, every step took 75 to 112 seconds
+// and the reply still ended with the same sentence, after the answer.
+// None of that can be fixed here. What can be done:
+//  - failed before doing anything: switch to the regular model and ask again;
+//  - failed part-way, having only read: the same;
+//  - failed part-way, having acted on the page: say so, do not repeat actions;
+//  - "system error" after a finished answer: leave that line out and say why;
+//  - slow: offer the switch after a while, and let the user decide.
 const FALLBACK_MODEL = 'gemini-3.8-live';
 const THINKING_FAILED =
   /\b(system|internal|technical|unexpected)\s+(error|issue|problem|difficult\w*)\b|\ban error (has )?occurred\b|\bencountered an? (error|issue|problem)\b/i;
-const thinkingRun = { active: false, toolCalls: 0, text: '', recovering: false };
+// How a line that may turn out to be that sentence begins. Its audio is held
+// back until the words settle it, so the user does not hear half an apology.
+const MAY_BE_FAILURE = /^\W*(i\s*('m|am)\s+(so\s+|very\s+|really\s+)?sorry|i\s+apologi[sz]e|sorry|apologies|unfortunately|an?\s|there\s+(was|is|has been)\s)/i;
+const ANSWER_CHARS = 160; // a spoken line this long is an answer, not a filler
+// Calls that can be made again without doing anything twice.
+const SAFE_TO_REPEAT = new Set([...READ_ONLY_TOOLS, 'show_in_panel', 'scroll', 'hover', 'highlight_element', 'wait']);
 
-// The failure is announced at the very start of a reply, as an apology or a
+const thinkingRun = {
+  active: false, // between IN_PROGRESS and IDLE
+  closing: false, // IDLE arrived in the message being handled
+  toolCalls: 0,
+  actions: 0, // calls that changed the page or the browser
+  lastToolFailed: false,
+  text: '', // the line being spoken
+  longest: 0, // the longest finished line of this run
+  hold: false, // audio of the current line is being held back
+  muted: false, // the current line is being left out
+  handled: false, // this run's failure has been dealt with
+  recovering: false,
+  slowTimer: null,
+  slowNote: null,
+};
+const heldAudio = [];
+
+function beginThinkingRun() {
+  resetThinkingRun();
+  thinkingRun.active = true;
+  if (thinkingSupport(state.settings.model) === 'required') {
+    thinkingRun.slowTimer = setTimeout(offerFasterModel, timing.slowThinkingMs);
+  }
+}
+
+function endThinkingRun() {
+  thinkingRun.active = false;
+  // The last words can share a message with IDLE; they still belong to the run.
+  thinkingRun.closing = true;
+  setTimeout(() => (thinkingRun.closing = false), 0);
+  clearTimeout(thinkingRun.slowTimer);
+  thinkingRun.slowNote?.remove();
+  thinkingRun.slowNote = null;
+}
+
+function resetThinkingRun() {
+  clearTimeout(thinkingRun.slowTimer);
+  thinkingRun.slowNote?.remove();
+  heldAudio.length = 0;
+  Object.assign(thinkingRun, {
+    active: false, closing: false, toolCalls: 0, actions: 0, lastToolFailed: false, text: '', longest: 0,
+    hold: false, muted: false, handled: false, slowNote: null,
+  });
+}
+
+function releaseHeldAudio() {
+  thinkingRun.hold = false;
+  for (const [buffer, rate] of heldAudio.splice(0)) player.play(buffer, rate);
+}
+
+// A spoken line has ended: a filler, an answer, or the error sentence.
+function endUtterance() {
+  if (thinkingRun.hold) releaseHeldAudio(); // an apology that was not the failure
+  if (!thinkingRun.muted) thinkingRun.longest = Math.max(thinkingRun.longest, thinkingRun.text.trim().length);
+  thinkingRun.text = '';
+  thinkingRun.muted = false;
+}
+
+// The failure is announced at the very start of a line, as an apology or a
 // flat statement ("I'm sorry, but a system error occurred", "A system error
 // occurred, but…"). A reply that merely talks about errors on a page is not it.
 function looksLikeThinkingFailure(text) {
@@ -781,25 +873,87 @@ function looksLikeThinkingFailure(text) {
 }
 
 function watchThinkingRun(text) {
-  if (!thinkingRun.active || thinkingRun.toolCalls || thinkingRun.recovering) return;
+  if (!(thinkingRun.active || thinkingRun.closing) || thinkingRun.recovering || thinkingRun.handled) return;
   if (thinkingSupport(state.settings.model) !== 'required') return;
   thinkingRun.text += text;
-  if (looksLikeThinkingFailure(thinkingRun.text)) recoverFromThinkingFailure();
+  if (!looksLikeThinkingFailure(thinkingRun.text)) {
+    const undecided = thinkingRun.text.length < 48 && MAY_BE_FAILURE.test(thinkingRun.text);
+    if (undecided) thinkingRun.hold = true;
+    else if (thinkingRun.hold) releaseHeldAudio();
+    return;
+  }
+  thinkingRun.handled = true;
+  if (!thinkingRun.toolCalls) return void switchToRegularModel('failed');
+  // A tool really did fail just now: the apology is about that, and is true.
+  if (thinkingRun.lastToolFailed) return releaseHeldAudio();
+  if (turn.showedDoc || thinkingRun.longest >= ANSWER_CHARS) return leaveOutFalseError();
+  if (!thinkingRun.actions) return void switchToRegularModel('failed part-way');
+  releaseHeldAudio();
+  trace('extended thinking failed part-way', 'it had already acted on the page; not asked again');
+  addNote(
+    'Extended Thinking stopped part-way: its background reasoning step failed on Google\'s side after it had already ' +
+      'acted on the page. Check the page, then ask again. Gemini 3.8 Live (in Settings) does not have this problem.'
+  );
 }
 
-async function recoverFromThinkingFailure() {
+// The work was done and the answer given; only then did the step report an
+// error. The sentence is false as far as the user is concerned, so it is not
+// shown or spoken, and a note says what happened instead.
+function leaveOutFalseError() {
+  thinkingRun.muted = true;
+  thinkingRun.hold = false;
+  heldAudio.length = 0;
+  bubbles.ai?.node.remove();
+  bubbles.ai = null;
+  trace('extended thinking reported an error after answering', 'that line was left out');
+  addNote('Gemini\'s thinking step reported an error after it had answered. The answer above is what it finished before that.');
+}
+
+// After a while without an answer, say how slow this model can be and offer
+// the regular one. The user decides: they may want the deeper answer.
+function offerFasterModel() {
+  if (!state.active || !thinkingRun.active || thinkingRun.recovering || thinkingRun.slowNote) return;
+  const seconds = Math.round(timing.slowThinkingMs / 1000);
+  trace('extended thinking is slow', `no answer after ${seconds}s; offered the regular model`);
+  thinkingRun.slowNote = addNote(
+    `Extended Thinking has been working on this for ${seconds} seconds, and each of its steps can take a minute or more. ` +
+      'Gemini 3.8 Live usually answers in seconds.',
+    {
+      action: {
+        label: 'Switch and ask again',
+        run: () => {
+          thinkingRun.slowNote?.remove();
+          thinkingRun.slowNote = null;
+          if (state.active && !thinkingRun.recovering) switchToRegularModel('slow');
+        },
+      },
+    }
+  );
+}
+
+// why: 'failed' (before doing anything), 'failed part-way', or 'slow' (the
+// user asked for the switch).
+async function switchToRegularModel(why) {
   thinkingRun.recovering = true;
   const failedModel = state.settings.model;
   const question = state.lastUserText.trim();
-  trace('extended thinking failed', `${failedModel}: background step returned an error; switching to ${FALLBACK_MODEL}`);
+  if (why === 'slow') trace('switching to the regular model', 'the user asked for it while Extended Thinking was slow');
+  else trace('extended thinking failed', `${failedModel}: background step ${why === 'failed' ? 'returned an error' : 'failed part-way'}; switching to ${FALLBACK_MODEL}`);
+  heldAudio.length = 0;
   player.flush();
+  if (why !== 'slow') bubbles.ai?.node.remove(); // the error sentence
   closeBubbles();
   await saveSettings({ model: FALLBACK_MODEL });
-  addNote(
-    'Extended Thinking could not work this out: its background reasoning step failed on Google\'s side. ' +
-      'That happens with this API key even for a bare question, so it is not the page or DeepView. ' +
-      `Switched to Gemini 3.8 Live${question ? ' and asked again' : ''}. You can change the model back in Settings.`
-  );
+  const then = `Switched to Gemini 3.8 Live${question ? ' and asked again' : ''}. You can change the model back in Settings.`;
+  if (why === 'slow') addNote(then);
+  else if (why === 'failed') {
+    addNote(
+      'Extended Thinking could not work this out: its background reasoning step failed on Google\'s side. ' +
+        `That happens even for a bare question, so it is not the page or DeepView. ${then}`
+    );
+  } else {
+    addNote(`Extended Thinking stopped part-way: its background reasoning step failed on Google's side. ${then}`);
+  }
   const ok = await switchSession();
   thinkingRun.recovering = false;
   if (!ok || !state.client) return;
@@ -822,7 +976,7 @@ async function switchSession() {
   for (const controller of pending.values()) controller.abort();
   state.resumeHandle = null;
   state.interaction = '';
-  thinkingRun.active = false;
+  resetThinkingRun();
   try {
     await connect();
   } catch (error) {
@@ -843,7 +997,7 @@ async function switchSession() {
 // sends nothing at all, not even a filler. After a wait the message is sent
 // once more. Speech is left alone: silence can be the right answer to it.
 const silence = { timer: null, lastReaction: 0 };
-const timing = { silenceMs: 15000 };
+const timing = { silenceMs: 15000, slowThinkingMs: 45000 };
 
 function watchForSilence(text) {
   clearTimeout(silence.timer);

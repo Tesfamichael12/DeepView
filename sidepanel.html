@@ -105,7 +105,7 @@
         <option value="custom">Other…</option>
       </select>
       <input id="customModel" type="text" autocomplete="off" spellcheck="false" placeholder="Model ID" aria-label="Custom model ID" hidden>
-      <p class="hint" id="modelHint" hidden>Extended Thinking hands harder questions to a background reasoning step. On some API keys that step fails and Gemini only says "a system error occurred". If that happens, DeepView switches to Gemini 3.8 Live and asks again.</p>
+      <p class="hint" id="modelHint" hidden>Extended Thinking hands harder questions to a background reasoning step. With some API keys that step takes a minute or more per step, or fails and Gemini only says "a system error occurred". If it fails, DeepView switches to Gemini 3.8 Live and asks again; if it is slow, DeepView offers the switch after 45 seconds.</p>
 
       <div class="row" id="thinkingRow" hidden>
         <label for="thinking">Thinking depth</label>
