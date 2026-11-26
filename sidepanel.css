@@ -159,47 +159,13 @@ a { color: var(--point); }
 
 .mark[data-state="error"] .pupil { fill: #ffb4b4; }
 
-.mark {
-  position: relative;
-  border-radius: 10px;
-}
-
-.mark::after {
-  content: "";
-  position: absolute;
-  inset: 0;
-  border-radius: inherit;
-  pointer-events: none;
-  opacity: 0;
-  transition: opacity 300ms ease;
-}
-
-/* The glow around the tile is the text colour: dark on a light panel, light on
-   a dark one. Quicker while working, slower while waiting. */
-.mark[data-state="working"]::after {
-  opacity: 1;
-  animation: halo 1.8s ease-in-out infinite;
-  --halo: var(--ink);
-}
-
-.mark[data-state="waiting"]::after,
-.mark[data-state="connecting"]::after {
-  opacity: 1;
-  animation: halo 2.6s ease-in-out infinite;
-  --halo: var(--ink);
-}
-
+/* No glow around the tile in any state: only the ring and dot move. */
 @keyframes look {
   to { transform: rotate(360deg); }
 }
 
 @keyframes ring-breathe {
   50% { transform: scale(1.08); stroke-width: 9; }
-}
-
-@keyframes halo {
-  0%, 100% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--halo) 55%, transparent); }
-  50% { box-shadow: 0 0 14px 3px color-mix(in srgb, var(--halo) 45%, transparent); }
 }
 
 @keyframes breathe {
