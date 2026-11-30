@@ -7,11 +7,11 @@ A Chrome side-panel assistant built on the Gemini Live API. You talk to it (or t
 - **Act** on the page for you: click, type, fill forms, choose options, press keys, scroll, navigate, and manage tabs.
 - **Point** at things: it can outline an element on the page to show you where something is.
 
-It is a rewrite of the `GeminiChrome` extension in the sibling folder, which is left untouched.
+It runs in Chrome and Microsoft Edge. You provide your own Gemini API key, and DeepView talks to nothing else. See [PRIVACY.md](PRIVACY.md).
 
 ## Setup
 
-1. Open `chrome://extensions`, turn on **Developer mode**, click **Load unpacked**, and choose this `DeepView` folder.
+1. Open `chrome://extensions` (in Edge, `edge://extensions`), turn on **Developer mode**, click **Load unpacked**, and choose this `DeepView` folder.
 2. Click the DeepView toolbar icon (or press `Alt+Shift+D`) to open the side panel.
 3. Paste a Gemini API key into Settings. Create one at <https://aistudio.google.com/apikey>. The key is stored in this browser profile only.
 4. Press **Start**. The first time, a tab opens to ask for microphone access; allow it and the tab closes itself.
@@ -39,7 +39,7 @@ Risky means: typing into password or payment fields, submitting a form that hold
 
 Other controls:
 
-- **Microphone** button: mute and unmute. You can keep typing while muted.
+- **Microphone** button: mute and unmute. Muting turns the microphone off completely, so the browser's and the system's "microphone in use" indicators go away; you can keep typing while muted. The microphone is also off whenever no session is running or the panel is closed or hidden.
 - **Speaker** button: turn spoken replies off and read them instead. Gemini is told, and puts longer answers in the panel.
 - **Eye** button: stop or resume sending screenshots. Page reading still works without them.
 - **Replies** are rendered as Markdown too, since Gemini sometimes speaks in headings and bullet points.
@@ -90,6 +90,8 @@ The model addresses elements by ref (`click("4")`). Long pages are split into pa
 | `icons/icon.svg`, `icons/icon-small.svg` | Source of the logo, a lens and its point of focus (the small one, drawn heavier, is used for 16 and 32 px); the PNGs are rendered from them. |
 | `permission.html/.js` | One-time microphone permission page. |
 | `background.js` | Opens the panel from the toolbar icon. |
+| `scripts/package.sh` | Builds the store upload zip. |
+| `PRIVACY.md` | What is sent where, and what is stored. |
 
 Nothing is injected into a page until DeepView reads or acts on it.
 
@@ -108,6 +110,14 @@ To see what the real model does, run the live check. It uses the extension's own
 GEMINI_API_KEY=... node test/live_check.mjs
 GEMINI_API_KEY=... MODEL=gemini-3.8-live-extended-thinking THINK=high node test/live_check.mjs
 ```
+
+## Packaging
+
+```
+./scripts/package.sh
+```
+
+The script checks every script for syntax errors, then writes `dist/deepview-<version>.zip`. The zip holds only the files the extension runs (no tests and no sources for the icons). Upload it to the Chrome Web Store or Edge Add-ons. Both stores ask for a privacy policy; [PRIVACY.md](PRIVACY.md) is written for that. To release a new version, raise `version` in `manifest.json` first.
 
 ## Known limits
 

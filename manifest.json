@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "DeepView: Live Browser Agent",
-  "version": "0.2.0",
+  "version": "1.0.0",
   "description": "A live voice assistant that sees the current tab, reads its full structure, and can click, type and navigate for you.",
   "permissions": [
     "sidePanel",

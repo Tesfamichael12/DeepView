@@ -168,10 +168,6 @@ a { color: var(--point); }
   50% { transform: scale(1.08); stroke-width: 9; }
 }
 
-@keyframes breathe {
-  50% { transform: scale(1.45); }
-}
-
 .top-text {
   flex: 1;
   min-width: 0;

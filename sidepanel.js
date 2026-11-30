@@ -1057,7 +1057,7 @@ async function primeSession(fresh) {
   await pushPageContext();
 }
 
-const STOPPED_WAITING ='Gemini stopped waiting for this: it heard speech or background sound.';
+const STOPPED_WAITING = 'Gemini stopped waiting for this: it heard speech or background sound.';
 
 function deliverLateResult(name, result) {
   const body = typeof result.page === 'string' ? result.page : typeof result.text === 'string' ? result.text : JSON.stringify(result);
