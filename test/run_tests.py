@@ -76,6 +76,7 @@ class MockLive:
         self.events = asyncio.Queue()
         self.ws = None
         self.audio_chunks = 0
+        self.stream_ends = 0  # realtimeInput.audioStreamEnd: the microphone was closed
         self.audio_mime = None
         self.video_frames = 0
         self.last_audio = None
@@ -104,6 +105,8 @@ class MockLive:
                     self.audio_chunks += 1
                     self.last_audio = realtime["audio"]["data"]
                     self.audio_mime = realtime["audio"]["mimeType"]
+                elif realtime.get("audioStreamEnd"):
+                    self.stream_ends += 1
                 elif "video" in realtime:
                     self.video_frames += 1
                 else:
@@ -174,6 +177,12 @@ async def main():
         panel_errors = []
         panel.on("pageerror", lambda error: panel_errors.append(str(error)))
         panel.on("console", lambda m: panel_errors.append(m.text) if m.type == "error" else None)
+        # Record every microphone stream the panel opens, to check it is released.
+        await panel.add_init_script("""(() => {
+            const open = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
+            window.__streams = [];
+            navigator.mediaDevices.getUserMedia = async (c) => { const s = await open(c); window.__streams.push(s); return s; };
+        })()""")
         await panel.goto(f"chrome-extension://{extension_id}/sidepanel.html?tab={tab_id}")
 
         async def until(predicate, timeout=8000):
@@ -430,6 +439,29 @@ async def main():
         check("microphone audio is streamed as 16 kHz PCM", mock.audio_chunks > 0 and mock.audio_mime == "audio/pcm;rate=16000", f"status={status!r} chunks={mock.audio_chunks} mime={mock.audio_mime}")
         print(f"        (status: {status!r}, audio chunks: {mock.audio_chunks}, screenshots: {mock.video_frames})")
 
+        # Muting releases the microphone device, not just its sound, so the
+        # system's "microphone in use" indicator goes away; unmuting reopens it.
+        live_tracks = "() => window.__streams.flatMap(s => s.getTracks()).filter(t => t.readyState === 'live').length"
+        check("the microphone is open while unmuted", await panel.evaluate(live_tracks) == 1)
+        await panel.click("#micBtn")
+        await until("() => deepview.state.mic === null", 3000)
+        await asyncio.sleep(0.2)
+        chunks = mock.audio_chunks
+        await asyncio.sleep(0.6)
+        check("muting releases the microphone device and tells Gemini", mock.stream_ends == 1 and await panel.evaluate(live_tracks) == 0 and mock.audio_chunks == chunks and await panel.inner_text("#statusText") == "Microphone muted")
+        await panel.click("#micBtn")
+        await until("() => deepview.state.mic !== null", 5000)
+        await asyncio.sleep(0.6)
+        check("unmuting opens it again and audio flows", await panel.evaluate(live_tracks) == 1 and mock.audio_chunks > chunks and await panel.inner_text("#statusText") == "Listening")
+
+        # A closed or hidden panel holds no microphone; shown again, it reopens.
+        await panel.evaluate("() => { Object.defineProperty(document, 'visibilityState', { value: 'hidden', configurable: true }); document.dispatchEvent(new Event('visibilitychange')); }")
+        await until("() => deepview.state.mic === null", 3000)
+        check("a hidden panel releases the microphone", await panel.evaluate(live_tracks) == 0 and await panel.evaluate("deepview.state.active"))
+        await panel.evaluate("() => { delete document.visibilityState; document.dispatchEvent(new Event('visibilitychange')); }")
+        await until("() => deepview.state.mic !== null", 5000)
+        check("shown again, the microphone reopens", await panel.evaluate(live_tracks) == 1)
+
         for _ in range(60):
             if mock.contexts:
                 break
@@ -672,7 +704,7 @@ async def main():
 
         await panel.click("#sessionBtn")
         await until("() => document.getElementById('statusText').textContent === 'Ready when you are'", 5000)
-        check("Stop ends the session", not await panel.evaluate("deepview.state.active"))
+        check("Stop ends the session and frees the microphone", not await panel.evaluate("deepview.state.active") and await panel.evaluate(live_tracks) == 0)
 
         sessions = len(mock.setups)
         contexts_before = len(mock.contexts)

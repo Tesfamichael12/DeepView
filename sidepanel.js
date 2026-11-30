@@ -328,8 +328,8 @@ function renderStatus() {
   else if (state.working) [key, text] = ['working', 'Working on the page'];
   else if (isThinking()) [key, text] = ['working', 'Thinking…'];
   else if (state.playing) [key, text] = ['speaking', 'Speaking'];
-  else if (!state.mic) [key, text] = ['listening', 'Connected. Type a message'];
   else if (state.micMuted) [key, text] = ['listening', 'Microphone muted'];
+  else if (!state.mic) [key, text] = ['listening', 'Connected. Type a message'];
   else [key, text] = ['listening', 'Listening'];
 
   $('mark').dataset.state = key;
@@ -599,8 +599,7 @@ function stopSession() {
   state.reconnecting = false;
   for (const controller of pending.values()) controller.abort();
   vision.stop();
-  state.mic?.stop();
-  state.mic = null;
+  releaseMic();
   state.client?.close();
   state.client = null;
   player.flush();
@@ -648,7 +647,36 @@ async function reconnect(reason) {
   renderStatus();
 }
 
+// The microphone is open only while it is needed: a session is running, the
+// mic is not muted, and the panel is showing. Muting or closing the panel
+// releases the device itself (not just silences it), so the system's
+// "microphone in use" indicator goes away too.
+let micAttempt = 0;
+function micWanted() {
+  return state.active && !state.micMuted && document.visibilityState === 'visible';
+}
+
+function releaseMic() {
+  micAttempt++; // a start still in progress gives up when it resolves
+  state.mic?.stop();
+  state.mic = null;
+  setLevel(0);
+}
+
+function syncMic() {
+  if (!micWanted()) {
+    if (state.mic) {
+      releaseMic();
+      state.client?.sendAudioStreamEnd();
+      trace('microphone released');
+    }
+    renderStatus();
+  } else if (!state.mic) startMic();
+}
+
 async function startMic() {
+  if (!micWanted() || state.mic) return;
+  const attempt = ++micAttempt;
   const mic = new MicCapture({
     // While a tool runs the microphone sends silence. Gemini cancels a pending
     // tool call as soon as it hears anything, and speaker echo or room noise
@@ -663,11 +691,13 @@ async function startMic() {
     await mic.start();
   } catch (error) {
     mic.stop();
+    if (attempt !== micAttempt) return;
     return micFailed(error);
   }
-  if (!state.active) return mic.stop();
+  // Muted, stopped, closed or started again while the device was opening.
+  if (attempt !== micAttempt || !micWanted() || state.mic) return mic.stop();
   state.mic = mic;
-  mic.setMuted(state.micMuted);
+  trace('microphone open');
   renderStatus();
 }
 
@@ -1181,9 +1211,7 @@ function wire() {
 
   $('micBtn').addEventListener('click', () => {
     state.micMuted = !state.micMuted;
-    state.mic?.setMuted(state.micMuted);
-    if (state.micMuted) state.client?.sendAudioStreamEnd();
-    renderStatus();
+    syncMic();
   });
 
   // Voice off: replies arrive only as text (the transcript and any document
@@ -1265,9 +1293,17 @@ function wire() {
     setTimeout(() => schedulePageContext(0), 6000);
   });
   chrome.runtime.onMessage.addListener((message) => {
-    if (message?.type === 'deepview:mic-granted' && state.active && !state.mic) startMic();
+    if (message?.type === 'deepview:mic-granted') startMic();
   });
+  // Closing the side panel ends the session and frees the microphone. The
+  // page is normally unloaded (pagehide); a browser that keeps a closed panel
+  // alive in the background still hides it, and sidePanel.onClosed (Chrome
+  // 142+) says so outright.
   window.addEventListener('pagehide', stopSession);
+  document.addEventListener('visibilitychange', syncMic);
+  chrome.sidePanel?.onClosed?.addListener((info) => {
+    if (!info?.windowId || panelWindowId === null || info.windowId === panelWindowId) stopSession();
+  });
 }
 
 async function init() {
