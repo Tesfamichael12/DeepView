@@ -24,6 +24,9 @@
         <span id="tabHost"></span>
       </p>
     </div>
+    <button id="historyBtn" class="icon-btn ghost" type="button" aria-label="Chats" title="Chats">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12a9 9 0 1 0 3-6.7M3 4v5h5M12 7v5l3 2"/></svg>
+    </button>
     <button id="settingsBtn" class="icon-btn ghost" type="button" aria-label="Settings" title="Settings">
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/></svg>
     </button>
@@ -31,9 +34,9 @@
 
   <section class="context" aria-label="What DeepView may do">
     <div class="modes" role="radiogroup" aria-label="What DeepView may do on pages">
-      <button type="button" role="radio" data-mode="observe" aria-checked="false">Observe</button>
-      <button type="button" role="radio" data-mode="ask" aria-checked="false">Ask</button>
-      <button type="button" role="radio" data-mode="auto" aria-checked="false">Auto</button>
+      <button type="button" role="radio" data-mode="observe" aria-checked="false" title="Read, explain and point only">Observe</button>
+      <button type="button" role="radio" data-mode="ask" aria-checked="false" title="Ask before acting on the page">Ask</button>
+      <button type="button" role="radio" data-mode="auto" aria-checked="false" title="Act without asking">Auto</button>
     </div>
     <p class="hint" id="modeHint"></p>
 
@@ -47,9 +50,10 @@
   <main id="log" class="log" aria-live="polite">
     <div class="empty" id="emptyState">
       <h2>Talk to your browser</h2>
-      <p>DeepView sees the tab you are on, reads its structure, and can act on it for you.</p>
+      <p>DeepView sees the tab you are on, understands its structure, and can review, explain or act on it for you.</p>
       <div class="chips">
         <button type="button" class="chip" data-prompt="What is this page about?">What is this page about?</button>
+        <button type="button" class="chip" data-prompt="Assess this page: what works well, what could be improved, and why?">Assess this page</button>
         <button type="button" class="chip" data-prompt="Summarise this page in three sentences.">Summarise this page</button>
         <button type="button" class="chip" data-prompt="Show me the most important things I can do on this page.">Show me around</button>
         <button type="button" class="chip" data-prompt="Help me fill in the form on this page.">Help me fill this form</button>
@@ -87,6 +91,16 @@
     </div>
   </footer>
 
+  <dialog id="history" aria-labelledby="historyTitle">
+    <h2 id="historyTitle">Chats</h2>
+    <p class="hint" id="historyNote"></p>
+    <div class="history-list" id="historyList"></div>
+    <div class="dialog-actions">
+      <button type="button" id="historyClose">Close</button>
+      <button type="button" class="primary" id="newChat">New chat</button>
+    </div>
+  </dialog>
+
   <dialog id="settings" aria-labelledby="settingsTitle">
     <form id="settingsForm" method="dialog">
       <h2 id="settingsTitle">Settings</h2>
@@ -97,21 +111,19 @@
       <p class="hint">Stored only in this browser profile. Create one at <a href="https://aistudio.google.com/apikey" target="_blank" rel="noreferrer">aistudio.google.com/apikey</a>.</p>
 
       <label for="model">Model</label>
-      <select id="model">
-        <option value="gemini-3.8-live">Gemini 3.8 Live (recommended)</option>
-        <option value="gemini-3.8-live-extended-thinking">Gemini 3.8 Live Extended Thinking</option>
-        <option value="gemini-3.1-flash-live-preview">Gemini 3.1 Flash Live (legacy)</option>
-        <option value="gemini-2.5-flash-native-audio-preview-12-2025">Gemini 2.5 Flash Native Audio</option>
-        <option value="custom">Other…</option>
-      </select>
+      <div class="model-row">
+        <select id="model"></select>
+        <button type="button" id="refreshModels" title="Ask Google which Live models your API key can use">Check for new models</button>
+      </div>
       <input id="customModel" type="text" autocomplete="off" spellcheck="false" placeholder="Model ID" aria-label="Custom model ID" hidden>
-      <p class="hint" id="modelHint" hidden>Extended Thinking hands harder questions to a background reasoning step. With some API keys that step takes a minute or more per step, or fails and Gemini only says "a system error occurred". If it fails, DeepView switches to Gemini 3.8 Live and asks again; if it is slow, DeepView offers the switch after 45 seconds.</p>
+      <p class="hint" id="modelHint" hidden>Extended Thinking gives harder questions more time to reason. It can be slower, and some API keys may not be able to use it. If it fails, DeepView switches to Gemini 3.8 Live automatically; if it is slow, DeepView offers the switch after 45 seconds.</p>
 
       <div class="row" id="thinkingRow" hidden>
         <label for="thinking">Thinking depth</label>
         <select id="thinking">
           <option value="" id="thinkingDefault">Model default</option>
-          <option value="low">Low: fastest replies</option>
+          <option value="minimal" id="thinkingMinimal">Minimal: fastest replies</option>
+          <option value="low">Low: fast replies</option>
           <option value="medium">Medium</option>
           <option value="high">High: most careful, slowest</option>
         </select>
@@ -156,6 +168,33 @@
       <label for="blocklist">Sites DeepView must never read or touch</label>
       <textarea id="blocklist" rows="3" spellcheck="false" placeholder="mybank.com&#10;mail.example.com"></textarea>
       <p class="hint">One domain per line. Screenshots, reading and actions are all blocked there.</p>
+
+      <label class="check" for="historyOn">
+        <input id="historyOn" type="checkbox">
+        <span>Keep chat history on this device
+          <span class="hint">Your messages, Gemini's replies and the documents it writes in the panel, stored only in this browser profile.</span>
+        </span>
+      </label>
+
+      <div class="diag-row">
+        <button type="button" id="clearHistory">Clear chat history</button>
+        <span class="hint" id="clearHistoryNote">Deletes every saved chat.</span>
+      </div>
+
+      <label class="check" for="mcpBridge">
+        <input id="mcpBridge" type="checkbox">
+        <span>MCP bridge (let other AI apps drive the browser)
+          <span class="hint">A local MCP client such as Claude Desktop, Cursor or opencode runs <code>mcp/server.mjs</code>. Keep this panel open; actions still follow the mode and blocklist above.</span>
+        </span>
+      </label>
+      <div class="row" id="mcpRow" hidden>
+        <label for="mcpPort">Bridge port</label>
+        <input id="mcpPort" type="number" min="1024" max="65535" step="1">
+        <label for="mcpToken">Pairing token</label>
+        <input id="mcpToken" type="text" autocomplete="off" spellcheck="false" placeholder="Generated when you turn the bridge on">
+        <button type="button" id="copyMcp">Copy MCP config</button>
+        <p class="hint" id="mcpNote">Open the side panel and enable the bridge before using it.</p>
+      </div>
 
       <label>Something went wrong?</label>
       <div class="diag-row">
