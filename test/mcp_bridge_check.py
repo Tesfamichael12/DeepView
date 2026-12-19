@@ -179,6 +179,8 @@ async def main():
                 break
             await asyncio.sleep(0.05)
         check("the panel connects to the MCP bridge", await panel.evaluate("() => deepview.bridge.connected"))
+        note = await panel.evaluate("() => document.getElementById('mcpNote').textContent")
+        check("the panel shows the bridge as connected, not waiting", "Connected" in note and "Waiting" not in note, note)
 
         async def call(name, args=None):
             started = time.perf_counter()

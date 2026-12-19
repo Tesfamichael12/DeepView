@@ -65,7 +65,7 @@ const state = {
   active: false,
   connecting: false,
   reconnecting: false,
-  micMuted: false,
+  micMuted: true, // the microphone starts off; the mic button turns it on
   playing: false,
   working: 0,
   approvals: 0,
@@ -357,6 +357,8 @@ function renderStatus() {
   sessionBtn.dataset.live = String(state.active);
   sessionBtn.disabled = state.connecting;
   $('micBtn').setAttribute('aria-pressed', String(!state.micMuted));
+  $('micBtn').title = state.micMuted ? 'Turn the microphone on' : 'Mute the microphone';
+  $('micBtn').setAttribute('aria-label', state.micMuted ? 'Microphone off' : 'Microphone on');
   $('visionBtn').setAttribute('aria-pressed', String(state.settings.vision));
   $('speakerBtn').setAttribute('aria-pressed', String(state.settings.speaker));
   if (!state.mic || state.micMuted) setLevel(0);
@@ -644,6 +646,7 @@ function stopSession() {
   state.reconnecting = false;
   for (const controller of pending.values()) controller.abort();
   vision.stop();
+  state.micMuted = true; // every new session starts with the microphone off
   releaseMic();
   state.client?.close();
   state.client = null;
@@ -1200,6 +1203,15 @@ function setBridgeNote(text) {
   if (note) note.textContent = text;
 }
 
+// What the MCP section should say right now. "Connected" means the agent's
+// MCP server is running and answering this panel; when that server is not
+// running (it lives only while the agent is connected), it says how to start.
+function bridgeNote() {
+  if (!state.settings.mcpBridge) return 'Turn on the bridge, copy the config and give it to your agent to connect to the MCP.';
+  if (bridge.connected) return 'Connected to your agent\'s MCP server. Your agent can now use DeepView.';
+  return `Waiting for your agent's MCP server on port ${Number(state.settings.mcpPort) || DEFAULTS.mcpPort} — start or restart your agent with the copied config, and check the path to mcp/server.mjs in it is correct.`;
+}
+
 async function startBridge() {
   if (bridge.running) return;
   if (!state.settings.mcpToken) await saveSettings({ mcpToken: crypto.randomUUID().replace(/-/g, '') });
@@ -1207,7 +1219,7 @@ async function startBridge() {
   bridge.connected = false;
   const abort = new AbortController();
   bridge.abort = abort;
-  setBridgeNote('Waiting for an MCP client to start the server…');
+  setBridgeNote(bridgeNote());
   (async () => {
     while (bridge.running && !abort.signal.aborted) {
       try {
@@ -1221,7 +1233,7 @@ async function startBridge() {
           }
           bridge.connected = true;
           trace('mcp bridge connected');
-          setBridgeNote('Connected to the MCP server.');
+          setBridgeNote(bridgeNote());
         }
         // A long poll: the server answers with a tool call, or 204 when idle.
         const response = await fetch(bridgeUrl('/poll'), { headers: bridgeHeaders(), signal: abort.signal });
@@ -1250,7 +1262,7 @@ async function startBridge() {
           bridge.connected = false;
           trace('mcp bridge disconnected');
         }
-        setBridgeNote('Waiting for an MCP client to start the server…');
+        setBridgeNote(bridgeNote());
         await sleep(1500);
       }
     }
@@ -1279,8 +1291,12 @@ async function copyMcpConfig() {
       },
     },
   };
-  await navigator.clipboard.writeText(JSON.stringify(config, null, 2)).catch(() => {});
-  setBridgeNote('Copied the MCP config to the clipboard. Replace the path to mcp/server.mjs with where DeepView is installed.');
+  try {
+    await navigator.clipboard.writeText(JSON.stringify(config, null, 2));
+    setBridgeNote('Copied! Give this config to your agent to connect to DeepView — and replace the path to mcp/server.mjs with where DeepView is installed.');
+  } catch {
+    setBridgeNote('Could not copy to the clipboard. Click Copy MCP config again.');
+  }
 }
 
 // ---- chat history ------------------------------------------------------
@@ -1414,6 +1430,22 @@ async function openChat(id) {
   await startSession();
 }
 
+// Deleting a chat asks first: the row turns into "Delete …? Delete / Cancel".
+function askDeleteChat(row, id) {
+  if (!row) return;
+  const title = row.querySelector('strong')?.textContent || 'this chat';
+  const confirm = el('div', 'history-confirm');
+  confirm.append(el('span', '', `Delete "${clip(title, 28)}"?`));
+  const yes = el('button', 'history-confirm-delete danger', 'Delete');
+  yes.type = 'button';
+  yes.dataset.id = id;
+  const no = el('button', 'history-cancel', 'Cancel');
+  no.type = 'button';
+  confirm.append(yes, no);
+  row.replaceChildren(confirm);
+  yes.focus();
+}
+
 async function deleteChat(id) {
   await history.remove(id).catch(() => {});
   if (id === state.chatId) await newChat();
@@ -1454,11 +1486,13 @@ async function openHistory() {
       if (chat.id === state.chatId) open.setAttribute('aria-current', 'true');
       const meta = `${chat.messages} ${chat.messages === 1 ? 'message' : 'messages'} · ${agoLabel(chat.updatedAt)}`;
       open.append(el('strong', '', chat.title), el('span', 'hint', meta));
-      const remove = el('button', 'history-delete', '✕');
+      const remove = el('button', 'history-delete');
       remove.type = 'button';
       remove.dataset.id = chat.id;
       remove.title = 'Delete this chat';
       remove.setAttribute('aria-label', `Delete chat: ${chat.title}`);
+      // A drawn cross is centered exactly; the ✕ glyph sits off-centre by its font metrics.
+      remove.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>';
       row.append(open, remove);
       list.append(row);
     }
@@ -1578,6 +1612,7 @@ function openSettings(notice = '') {
   $('voice').value = s.voice;
   $('frameInterval').value = String(s.frameIntervalMs);
   $('theme').value = s.theme;
+  $('themeNote').hidden = true;
   $('confirmRisky').checked = s.confirmRisky;
   $('autoContext').checked = s.autoContext;
   $('historyOn').checked = s.history;
@@ -1585,7 +1620,7 @@ function openSettings(notice = '') {
   $('mcpPort').value = s.mcpPort;
   $('mcpToken').value = s.mcpToken;
   $('mcpRow').hidden = !s.mcpBridge;
-  setBridgeNote(s.mcpBridge ? (bridge.connected ? 'Connected to the MCP server.' : 'Waiting for an MCP client to start the server…') : 'Open the side panel and enable the bridge before using it.');
+  setBridgeNote(bridgeNote());
   $('blocklist').value = s.blocklist.join('\n');
   $('settingsNotice').textContent = notice;
   $('settingsNotice').hidden = !notice;
@@ -1722,6 +1757,19 @@ function wire() {
   $('settings').addEventListener('click', (event) => {
     if (event.target === $('settings')) $('settings').close(); // backdrop click
   });
+  // Appearance previews the moment it is picked. Save keeps it; closing any
+  // other way (Cancel, Escape, backdrop) puts the saved theme back.
+  $('theme').addEventListener('change', () => {
+    const chosen = $('theme').value;
+    applyTheme(chosen);
+    const changed = chosen !== state.settings.theme;
+    $('themeNote').textContent = changed ? 'Preview applied — click Save to keep this appearance.' : '';
+    $('themeNote').hidden = !changed;
+  });
+  $('settings').addEventListener('close', () => {
+    applyTheme(state.settings.theme);
+    $('themeNote').hidden = true;
+  });
   $('settingsForm').addEventListener('submit', onSettingsSubmit);
   $('model').addEventListener('change', () => {
     $('customModel').hidden = $('model').value !== 'custom';
@@ -1740,8 +1788,12 @@ function wire() {
     if (event.target === $('history')) $('history').close();
     const open = event.target.closest?.('.history-open');
     const remove = event.target.closest?.('.history-delete');
+    const confirm = event.target.closest?.('.history-confirm-delete');
+    const cancel = event.target.closest?.('.history-cancel');
     if (open) openChat(open.dataset.id);
-    else if (remove) deleteChat(remove.dataset.id);
+    else if (remove) askDeleteChat(remove.closest('.history-row'), remove.dataset.id);
+    else if (confirm) deleteChat(confirm.dataset.id);
+    else if (cancel) openHistory();
   });
   $('clearHistory').addEventListener('click', clearHistory);
   $('tabIcon').addEventListener('error', () => ($('tabIcon').hidden = true));

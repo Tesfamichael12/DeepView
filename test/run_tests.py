@@ -547,15 +547,18 @@ async def main():
         check("setup carries the system instruction", setup.get("systemInstruction", {}).get("parts", [{}])[0].get("text", "").startswith("You are DeepView"))
 
         await until("() => deepview.state.active === true", 8000)
-        await asyncio.sleep(1.5)
+        await asyncio.sleep(0.8)
+        live_tracks = "() => window.__streams.flatMap(s => s.getTracks()).filter(t => t.readyState === 'live').length"
+        check("the microphone is off by default when a session starts", await panel.evaluate("deepview.state.micMuted") and await panel.evaluate("deepview.state.mic === null") and await panel.evaluate(live_tracks) == 0 and await panel.inner_text("#statusText") == "Microphone muted" and await panel.get_attribute("#micBtn", "aria-pressed") == "false" and mock.audio_chunks == 0, f"muted={await panel.evaluate('deepview.state.micMuted')} tracks={await panel.evaluate(live_tracks)} chunks={mock.audio_chunks}")
         status = await panel.inner_text("#statusText")
-        check("microphone audio is streamed as 16 kHz PCM", mock.audio_chunks > 0 and mock.audio_mime == "audio/pcm;rate=16000", f"status={status!r} chunks={mock.audio_chunks} mime={mock.audio_mime}")
         print(f"        (status: {status!r}, audio chunks: {mock.audio_chunks}, screenshots: {mock.video_frames})")
 
-        # Muting releases the microphone device, not just its sound, so the
-        # system's "microphone in use" indicator goes away; unmuting reopens it.
-        live_tracks = "() => window.__streams.flatMap(s => s.getTracks()).filter(t => t.readyState === 'live').length"
-        check("the microphone is open while unmuted", await panel.evaluate(live_tracks) == 1)
+        # The mic button turns it on; muting then releases the device, and
+        # unmuting opens it again.
+        await panel.click("#micBtn")
+        await until("() => deepview.state.mic !== null", 5000)
+        await asyncio.sleep(0.6)
+        check("turning the microphone on opens it and streams 16 kHz PCM", await panel.evaluate(live_tracks) == 1 and mock.audio_chunks > 0 and mock.audio_mime == "audio/pcm;rate=16000" and await panel.inner_text("#statusText") == "Listening" and await panel.get_attribute("#micBtn", "aria-pressed") == "true", f"status={await panel.inner_text('#statusText')!r} chunks={mock.audio_chunks} mime={mock.audio_mime}")
         await panel.click("#micBtn")
         await until("() => deepview.state.mic === null", 3000)
         await asyncio.sleep(0.2)

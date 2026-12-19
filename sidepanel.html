@@ -150,6 +150,7 @@
         <option value="light">Light</option>
         <option value="dark">Dark</option>
       </select>
+      <p class="hint" id="themeNote" hidden></p>
 
       <label class="check" for="autoContext">
         <input id="autoContext" type="checkbox">
@@ -183,8 +184,8 @@
 
       <label class="check" for="mcpBridge">
         <input id="mcpBridge" type="checkbox">
-        <span>MCP bridge (let other AI apps drive the browser)
-          <span class="hint">A local MCP client such as Claude Desktop, Cursor or opencode runs <code>mcp/server.mjs</code>. Keep this panel open; actions still follow the mode and blocklist above.</span>
+        <span>MCP bridge — let other AI agents use DeepView
+          <span class="hint">Turn this on, click <b>Copy MCP config</b>, and give that config to your agent (Claude Desktop, Cursor, opencode…). Keep this panel open while the agent works; actions still follow the mode and blocklist above.</span>
         </span>
       </label>
       <div class="row" id="mcpRow" hidden>
@@ -193,7 +194,7 @@
         <label for="mcpToken">Pairing token</label>
         <input id="mcpToken" type="text" autocomplete="off" spellcheck="false" placeholder="Generated when you turn the bridge on">
         <button type="button" id="copyMcp">Copy MCP config</button>
-        <p class="hint" id="mcpNote">Open the side panel and enable the bridge before using it.</p>
+        <p class="hint" id="mcpNote">Copy the config and give it to your agent to connect to the MCP.</p>
       </div>
 
       <label>Something went wrong?</label>

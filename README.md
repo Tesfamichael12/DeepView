@@ -17,7 +17,7 @@ It runs in Chrome and Microsoft Edge. You provide your own Gemini API key, and D
 1. Open `chrome://extensions` (in Edge, `edge://extensions`), turn on **Developer mode**, click **Load unpacked**, and choose this `DeepView` folder.
 2. Click the DeepView toolbar icon (or press `Alt+Shift+D`) to open the side panel.
 3. Paste a Gemini API key into Settings. Create one at <https://aistudio.google.com/apikey>. The key is stored in this browser profile only.
-4. Press **Start**. The first time, a tab opens to ask for microphone access; allow it and the tab closes itself.
+4. Press **Start**. The microphone starts **off** by default — click the microphone button in the panel when you want to talk. The first time, a tab opens to ask for microphone access; allow it and the tab closes itself.
 
 ## Using it
 
@@ -43,7 +43,7 @@ Risky means: typing into password or payment fields, submitting a form that hold
 
 Other controls:
 
-- **Microphone** button: mute and unmute. Muting turns the microphone off completely, so the browser's and the system's "microphone in use" indicators go away; you can keep typing while muted. The microphone is also off whenever no session is running or the panel is closed or hidden.
+- **Microphone** button: the microphone is off at the start of every session; click the button to turn it on, and click again to mute. Every new session starts with it off. Muting turns the microphone off completely, so the browser's and the system's "microphone in use" indicators go away; you can keep typing while muted. The microphone is also off whenever no session is running or the panel is closed or hidden.
 - **Speaker** button: turn spoken replies off and read them instead. Gemini is told, and puts longer answers in the panel.
 - **Eye** button: stop or resume sending screenshots. Page reading still works without them.
 - **Replies** are rendered as Markdown too, since Gemini sometimes speaks in headings and bullet points.
@@ -62,7 +62,7 @@ Other controls:
 
 ## Use from other AI apps (MCP)
 
-DeepView can be driven by any local MCP client. Turn on **Settings → MCP bridge**, click **Copy MCP config**, paste the result into the client's MCP configuration and fix the path to `mcp/server.mjs` if needed. The server needs only Node.js (18 or newer): there is nothing to install.
+DeepView can be driven by any local MCP client. Turn on **Settings → MCP bridge**, click **Copy MCP config**, give that config to your agent (Claude Desktop, Cursor, opencode…) and fix the path to `mcp/server.mjs` if needed. While the agent's MCP server is running the panel says **Connected**; when it is stopped (the server lives only while the agent is connected) it goes back to **Waiting for your agent to connect**. The server needs only Node.js (18 or newer): there is nothing to install.
 
 The side panel must stay open while another app is using the browser. Tool calls go through the same tool runner as the voice assistant, so the action mode, approvals, risky-action rule and blocked-sites list apply unchanged; in Ask mode the approval card appears in the panel. Tool results are returned as JSON text, the same `{ result }` / `{ error }` objects the built-in model receives.
 
