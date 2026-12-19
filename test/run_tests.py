@@ -23,6 +23,7 @@ import struct
 import sys
 import tempfile
 import threading
+import time
 import base64
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -94,6 +95,11 @@ class MockLive:
                 if "setup" in message:
                     self.order.append("setup")
                     self.setups.append(message["setup"])
+                    handle = (message["setup"].get("sessionResumption") or {}).get("handle")
+                    if handle == "stale-handle":
+                        # Google's answer to a handle it no longer knows.
+                        await ws.close(code=1011, reason="BidiGenerateContent session not found")
+                        continue
                     await self.send({"setupComplete": {}})
                     continue
                 if "clientContent" in message:
@@ -320,6 +326,10 @@ async def main():
         check("Auto mode with the risky-action setting on: asks, and only for risky actions", "Allow once" in card and not await seen("!!window.seen.deleted"), card)
         auto = await asyncio.wait_for(run("click", {"ref": counter}), 8)
         check("Auto mode with the risky-action setting on: ordinary clicks still run unasked", "result" in auto and await seen("document.getElementById('count').textContent") == "5", json.dumps(auto)[:200])
+        started = time.perf_counter()
+        quick = await run("click", {"ref": counter})
+        elapsed = time.perf_counter() - started
+        check("an action returns quickly", "result" in quick and elapsed < 0.6, f"{elapsed * 1000:.0f} ms")
         await panel.evaluate("() => { deepview.state.settings.confirmRisky = false; }")
 
         print("\nPart A: acting on the page")
@@ -404,12 +414,31 @@ async def main():
         check("refs from the old page are rejected", "error" in stale and "snapshot" in stale["error"], json.dumps(stale))
         back = await run("history", {"action": "back"})
         check("history back returns", back.get("result", {}).get("title") == "DeepView Fixture Shop", json.dumps(back)[:300])
+        await run("navigate", {"url": f"{base}/second.html"})
+        awaited = await run("wait_for", {"text": "article body"})
+        check("wait_for returns once the text is on the page", "result" in awaited and "timed_out" not in awaited["result"] and "article body" in awaited["result"].get("visible_page", ""), json.dumps(awaited)[:300])
+        missed = await run("wait_for", {"text": "never-appears-xyz", "timeout": 0.5})
+        check("wait_for reports a timeout and still shows the screen", missed.get("result", {}).get("timed_out") is True and "Second page" in missed["result"].get("visible_page", ""), json.dumps(missed)[:300])
+        await run("history", {"action": "back"})
+        check("back on the fixture after wait_for", "fixture.html" in fixture.url, fixture.url)
         tabs = await run("list_tabs")
         check("list_tabs lists the fixture", any("fixture.html" in t["url"] for t in tabs.get("result", {}).get("tabs", [])), json.dumps(tabs)[:300])
         for bad in ["javascript:alert(1)", "chrome://settings", "file:///etc/passwd", "weather in paris"]:
             refused = await run("navigate", {"url": bad})
             check(f"navigate refuses {bad}", "error" in refused, json.dumps(refused))
         check("the tab did not leave the fixture", "fixture.html" in fixture.url, fixture.url)
+
+        # Every tool can name a tab, so work can happen in a tab that is not in front.
+        check("the API key is not readable through the debug handle", await panel.evaluate("deepview.state.settings.apiKey") == "(hidden)")
+        other = await context.new_page()
+        await other.goto("about:blank")
+        background = await run("get_page_snapshot", {"tab_id": tab_id})
+        background_outline = background.get("result", {}).get("page", "")
+        check("get_page_snapshot can target another tab by tab_id", "Fixture Shop" in background_outline and background.get("result", {}).get("tab_id", tab_id) == tab_id, json.dumps(background)[:200])
+        background_click = await run("click", {"ref": ref_of(background_outline, 'button "Add to cart"'), "tab_id": tab_id})
+        check("click works on a tab that is not in front", "result" in background_click and "Items in cart: 1" in background_click["result"].get("visible_page", ""), json.dumps(background_click)[:300])
+        await other.close()
+        await fixture.bring_to_front()
 
         await panel.evaluate("deepview.state.settings.blocklist = ['127.0.0.1']")
         blocked = await run("get_page_snapshot")
@@ -466,7 +495,39 @@ async def main():
         check("an element inside a blocked frame cannot be clicked", "blocked" in frame_click.get("error", ""), json.dumps(frame_click)[:300])
         frame_text = (await run("read_page_text")).get("result", {}).get("text", "")
         check("a blocked frame's text is not read", "Embedded offer" not in frame_text and "Claim" not in frame_text, frame_text[-300:])
-        await panel.evaluate("deepview.state.settings.blocklist = []")
+        frames_sent = """async (blocked) => {
+            const v = deepview.vision; const original = v.onFrame; let sent = 0;
+            v.onFrame = () => sent++;
+            deepview.state.settings.blocklist = blocked ? ['localhost'] : [];
+            v.timer = 1; await v.capture(true); v.timer = null; v.onFrame = original; // running, without the interval
+            deepview.state.settings.blocklist = [];
+            return sent;
+        }"""
+        check("a page embedding a blocked site is not captured", await panel.evaluate(frames_sent, True) == 0)
+        check("the same page is captured once the site is allowed", await panel.evaluate(frames_sent, False) >= 1)
+
+        print("\nPart A: documents and chat history")
+        markdown = "## Plan\n\n1. **First** step\n2. Second step"
+        shown = await run("show_in_panel", {"title": "Plan", "markdown": markdown})
+        check("show_in_panel says the document is kept for later", shown.get("result", {}).get("shown") is True and "read_panel_document" in shown["result"].get("note", ""), json.dumps(shown)[:200])
+        listed = await run("read_panel_document")
+        check("read_panel_document lists the chat's documents", listed.get("result", {}).get("documents") == [{"index": 1, "title": "Plan", "characters": len(markdown)}], json.dumps(listed)[:300])
+        again = await run("read_panel_document", {"index": 1})
+        check("read_panel_document returns the Markdown unchanged", again.get("result", {}).get("text") == markdown and again["result"].get("parts") == 1, json.dumps(again)[:300])
+        chats = await panel.evaluate("deepview.history.list()")
+        check("the document is saved with the chat on the device", len(chats) == 1 and chats[0]["documents"] == 1 and chats[0]["messages"] == 0, json.dumps(chats)[:300])
+        chat_id = chats[0]["id"]
+
+        # Reopening the panel brings the last chat back, without starting a session.
+        await panel.reload()
+        await until("() => globalThis.deepview && deepview.state.chatId !== null", 8000)
+        check("reopening the panel restores the last chat and its documents", await panel.evaluate("deepview.state.chatId") == chat_id and await panel.locator(".doc .doc-body strong").count() == 1 and not await panel.evaluate("deepview.state.active"))
+        check("a document can be sent back to Gemini from the panel", await panel.locator(".doc .doc-send").count() == 1)
+
+        await panel.evaluate("deepview.newChat()")
+        check("a new chat starts empty and keeps the saved one", await panel.evaluate("deepview.state.chat") is None and await panel.locator("#emptyState").count() == 1 and len(await panel.evaluate("deepview.history.list()")) == 1)
+        await panel.evaluate("(id) => deepview.history.remove(id)", chat_id)
+        check("a chat can be deleted", await panel.evaluate("deepview.history.list()") == [])
 
         # ---------------- Part B: full session against the mock ----------------
         print("\nPart B: live session")
@@ -478,7 +539,7 @@ async def main():
         setup = mock.setups[0] if mock.setups else {}
         check("setup message is sent", bool(setup))
         check("setup names the model", setup.get("model") == "models/gemini-3.8-live", setup.get("model"))
-        check("setup declares all tools", len(setup.get("tools", [{}])[0].get("functionDeclarations", [])) == 20)
+        check("setup declares all tools", len(setup.get("tools", [{}])[0].get("functionDeclarations", [])) == 22)
         check("setup enables compression, resumption and transcripts", all(k in setup for k in ["contextWindowCompression", "sessionResumption", "inputAudioTranscription", "outputAudioTranscription"]))
         check("setup asks for audio", setup.get("generationConfig", {}).get("responseModalities") == ["AUDIO"])
         declarations = setup.get("tools", [{}])[0].get("functionDeclarations", [])
@@ -548,6 +609,8 @@ async def main():
         await mock.send({"serverContent": {"turnComplete": True}})
         await until("() => [...document.querySelectorAll('.msg.ai .text')].some(n => n.textContent.trim() === 'This is a shop page.')", 5000)
         check("reply transcript is shown as one message", True)
+        saved = await panel.evaluate("deepview.history.list()")
+        check("what was said is saved with the chat", saved and saved[0]["messages"] >= 2 and saved[0]["title"] == "what is on this page", json.dumps(saved)[:300])
         check("typed message and tool row are shown", await panel.locator(".msg.user .text", has_text="what is on this page").count() == 1 and await panel.locator(".tool[data-state=done]").count() >= 1)
 
         await set_mode("ask")
@@ -593,6 +656,9 @@ async def main():
         event = await mock.next_event()
         response = (event.get("toolResponse", {}).get("functionResponses") or [{}])[0]
         check("show_in_panel answers", response.get("id") == "call-doc" and response.get("response", {}).get("result", {}).get("shown") is True, json.dumps(event)[:200])
+        await panel.locator(".doc").last.locator(".doc-send").click()
+        event = await mock.next_event()
+        check("Send to Gemini asks the model to read the document back", event.get("realtimeInput", {}).get("text", "").startswith('[Panel] The user asked you to read the document "Challenge brief"'), json.dumps(event)[:200])
         doc = panel.locator(".doc").last
         check("the document is rendered from Markdown", await doc.locator(".doc-title").inner_text() == "Challenge brief" and await doc.locator("h2").count() == 1 and await doc.locator("ol > li").count() == 2 and await doc.locator("table td").count() == 2 and await doc.locator("strong").count() == 1)
         check("images are dropped and raw HTML is shown as text, never run", await doc.locator("img").count() == 0 and await doc.locator("[onerror]").count() == 0 and "<img src=x onerror=alert(1)>" in await doc.inner_text())
@@ -757,6 +823,37 @@ async def main():
         await panel.click("#sessionBtn")
         await until("() => document.getElementById('statusText').textContent === 'Ready when you are'", 5000)
         check("Stop ends the session and frees the microphone", not await panel.evaluate("deepview.state.active") and await panel.evaluate(live_tracks) == 0)
+
+        # A handle Google no longer knows (the user reopening an old chat) must
+        # not fail: a fresh session starts and is given the chat's history.
+        sessions = len(mock.setups)
+        contexts_before = len(mock.contexts)
+        await panel.evaluate("() => { deepview.state.chat.resumeHandle = 'stale-handle'; deepview.state.chat.resumeAt = Date.now(); deepview.state.resumeHandle = 'stale-handle'; }")
+        await panel.click("#sessionBtn")
+        await until("() => deepview.state.active === true", 8000)
+        check("a stale resumption handle falls back to a fresh session", len(mock.setups) == sessions + 2 and (mock.setups[-2].get("sessionResumption") or {}).get("handle") == "stale-handle" and mock.setups[-1].get("sessionResumption") == {} and await panel.evaluate("deepview.state.chat.resumeHandle") is None and await panel.locator(".note", has_text="earlier session had expired").count() == 1, json.dumps([x.get("sessionResumption") for x in mock.setups[-2:]]))
+        for _ in range(40):
+            if any(t.startswith("[Chat history]") for t in mock.context_texts()[contexts_before:]):
+                break
+            await asyncio.sleep(0.1)
+        check("the fresh session after a failed resume is given the chat history", any(t.startswith("[Chat history]") for t in mock.context_texts()[contexts_before:]))
+        await panel.click("#sessionBtn")
+        await until("() => deepview.state.active === false", 5000)
+
+        # A session that cannot be resumed is told what was said earlier.
+        await panel.evaluate("() => { deepview.state.resumeHandle = null; }")
+        contexts_before = len(mock.contexts)
+        await panel.click("#sessionBtn")
+        await until("() => deepview.state.active === true", 8000)
+        for _ in range(40):
+            if any(t.startswith("[Chat history]") for t in mock.context_texts()[contexts_before:]):
+                break
+            await asyncio.sleep(0.1)
+        earlier = [t for t in mock.context_texts()[contexts_before:] if t.startswith("[Chat history]")]
+        latest = await panel.evaluate("() => { const turns = deepview.state.chat.turns.filter((t) => t.role === 'user'); return turns[turns.length - 1].text; }")
+        check("a fresh session is told the recent turns of the chat and its documents", len(earlier) == 1 and "User: " in earlier[0] and "DeepView: " in earlier[0] and latest[:60] in earlier[0] and "read_panel_document" in earlier[0], json.dumps(earlier)[:400])
+        await panel.click("#sessionBtn")
+        await until("() => deepview.state.active === false", 5000)
 
         sessions = len(mock.setups)
         contexts_before = len(mock.contexts)
@@ -958,6 +1055,45 @@ async def main():
 
         await panel.click("#sessionBtn")
         await until("() => deepview.state.active === false", 5000)
+
+        # Gemini Live 1: the newest model. Its setup carries neither a tool
+        # behavior nor a thinking level unless one is chosen.
+        await panel.click("#settingsBtn")
+        menu = await panel.evaluate("() => [...document.getElementById('model').options].map((o) => o.value)")
+        check("the model menu offers Gemini Live 1 and Gemini 4 Live", "gemini-live-1" in menu and "gemini-4-live" in menu, str(menu))
+        await panel.select_option("#model", "gemini-3.8-live-extended-thinking")
+        minimal_hidden = await panel.evaluate("() => document.getElementById('thinkingMinimal').hidden")
+        await panel.select_option("#model", "gemini-live-1")
+        check("Minimal thinking is offered for Gemini Live 1 and not for Extended Thinking", minimal_hidden and not await panel.evaluate("() => document.getElementById('thinkingMinimal').hidden"))
+        await panel.keyboard.press("Escape")
+
+        sessions = len(mock.setups)
+        await panel.evaluate("() => { deepview.state.settings.model = 'gemini-live-1'; deepview.state.settings.thinkingLevel = ''; }")
+        await panel.click("#sessionBtn")
+        for _ in range(60):
+            if len(mock.setups) > sessions:
+                break
+            await asyncio.sleep(0.1)
+        live1 = mock.setups[-1] if len(mock.setups) > sessions else {}
+        declarations = live1.get("tools", [{}])[0].get("functionDeclarations", [])
+        check("Gemini Live 1: no tool behavior and no thinking level unless asked", live1.get("model") == "models/gemini-live-1" and bool(declarations) and all("behavior" not in d for d in declarations) and "thinkingConfig" not in live1.get("generationConfig", {}), json.dumps(live1.get("generationConfig")))
+        await until("() => deepview.state.active === true", 8000)
+        await panel.click("#sessionBtn")
+        await until("() => deepview.state.active === false", 5000)
+
+        sessions = len(mock.setups)
+        await panel.evaluate("() => { deepview.state.settings.thinkingLevel = 'minimal'; }")
+        await panel.click("#sessionBtn")
+        for _ in range(60):
+            if len(mock.setups) > sessions:
+                break
+            await asyncio.sleep(0.1)
+        live1 = mock.setups[-1] if len(mock.setups) > sessions else {}
+        check("Gemini Live 1: a chosen thinking level is sent in capitals, without thought summaries", live1.get("generationConfig", {}).get("thinkingConfig") == {"thinkingLevel": "MINIMAL"}, json.dumps(live1.get("generationConfig")))
+        await until("() => deepview.state.active === true", 8000)
+        await panel.click("#sessionBtn")
+        await until("() => deepview.state.active === false", 5000)
+
         diagnostics = "\n".join(await panel.evaluate("deepview.diag"))
         check("diagnostics record tool calls, failures and cancellations", all(s in diagnostics for s in ["tool call get_page_snapshot", "tool show_in_panel ok", "gemini: cancelled tool calls", "connecting", "extended thinking failed", "gemini claimed a panel document without making one", "extended thinking reported an error after answering", "extended thinking is slow", "extended thinking failed part-way"]), diagnostics[-600:])
         check("diagnostics never contain the API key or typed text", "test-key" not in diagnostics and "what is on this page" not in diagnostics)

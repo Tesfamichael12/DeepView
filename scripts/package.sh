@@ -11,7 +11,7 @@ files=(
   sidepanel.html sidepanel.css sidepanel.js
   permission.html permission.js
   icons/icon16.png icons/icon32.png icons/icon48.png icons/icon128.png
-  lib/*.js lib/vendor
+  lib/*.js lib/vendor mcp/server.mjs
 )
 
 for f in "${files[@]}"; do [ -e "$f" ] || { echo "missing: $f" >&2; exit 1; }; done
@@ -21,6 +21,6 @@ for js in background.js permission.js sidepanel.js lib/*.js; do
 done
 
 mkdir -p dist
-rm -f "$out"
+rm -f dist/deepview-*.zip
 zip -qrX "$out" "${files[@]}" -x '*.DS_Store' '*/__pycache__/*'
 echo "$out ($(du -h "$out" | cut -f1))"
