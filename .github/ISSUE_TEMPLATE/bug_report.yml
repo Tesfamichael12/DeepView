@@ -1,0 +1,57 @@
+name: Bug report
+description: Something in DeepView does not work as expected
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting. Please do not paste API keys, passwords or private page content.
+        For security problems, use the private report link in SECURITY.md instead.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What you did, what you expected, and what happened instead.
+      placeholder: I pressed Start, asked DeepView to click Sign in, and...
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Open a page like ...
+        2. Ask ...
+        3. See ...
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: DeepView version
+      placeholder: 1.2.1
+    validations:
+      required: true
+  - type: input
+    id: browser
+    attributes:
+      label: Browser and version
+      placeholder: Chrome 143 on Linux, or Edge 143 on Windows
+    validations:
+      required: true
+  - type: input
+    id: model
+    attributes:
+      label: Model and mode
+      placeholder: Gemini Live 1, Ask mode
+  - type: textarea
+    id: diagnostics
+    attributes:
+      label: Diagnostics (optional)
+      description: Settings → Copy diagnostics. It contains tool names, errors and recent connection events — no API key, page text or typed text.
+      render: text
+  - type: textarea
+    id: screenshots
+    attributes:
+      label: Screenshots or recording (optional)
+      description: Drag images here if they help explain the problem.

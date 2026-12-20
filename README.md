@@ -1,5 +1,11 @@
 # DeepView: Live Browser Agent
 
+[![CI](https://github.com/Tesfamichael12/DeepView/actions/workflows/ci.yml/badge.svg)](https://github.com/Tesfamichael12/DeepView/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
+[![Latest release](https://img.shields.io/github/v/release/Tesfamichael12/DeepView)](https://github.com/Tesfamichael12/DeepView/releases)
+
+<img src="store/screenshot-1-chat.png" alt="DeepView side panel: a page assessment document and the live assistant" width="720">
+
 A Chrome side-panel assistant built on the Gemini Live API. You talk to it (or type), and it can:
 
 - **See** the active tab through screenshots, sent only when the page changes.
@@ -10,7 +16,7 @@ A Chrome side-panel assistant built on the Gemini Live API. You talk to it (or t
 - **Be driven by other AI apps**: a local MCP server lets Claude Desktop, Cursor, opencode and similar clients use the same browser tools (see below).
 - **Point** at things: it can outline an element on the page to show you where something is.
 
-It runs in Chrome and Microsoft Edge. You provide your own Gemini API key, and DeepView talks to nothing else. See the [privacy policy](https://github.com/Tesfamichael12/DeepView/blob/main/PRIVACY.md).
+It runs in Chrome and Microsoft Edge. You provide your own Gemini API key, and DeepView talks to nothing else. DeepView is open source under the MIT licence — issues and pull requests are welcome. See the [privacy policy](https://github.com/Tesfamichael12/DeepView/blob/main/PRIVACY.md).
 
 ## Setup
 
@@ -133,6 +139,10 @@ GEMINI_API_KEY=... node test/live_check.mjs
 GEMINI_API_KEY=... MODEL=gemini-3.8-live-extended-thinking THINK=high node test/live_check.mjs
 ```
 
+## Contributing
+
+Contributions are welcome: bug reports, new page tools, docs and tests. Start with [CONTRIBUTING.md](CONTRIBUTING.md) for the development setup and test commands, read the [Code of Conduct](CODE_OF_CONDUCT.md), and report security issues privately as described in [SECURITY.md](SECURITY.md). Changes are listed in [CHANGELOG.md](CHANGELOG.md).
+
 ## Packaging
 
 ```
@@ -151,4 +161,5 @@ The script checks every script for syntax errors, then writes `dist/deepview-<ve
 - **Browser-internal pages** (`chrome://`, the Web Store) cannot be read or controlled by any extension.
 - **The API key travels in the WebSocket URL**, which is how the Live API authenticates a browser client. It is stored only in this browser profile and sent only to Google. For a multi-user deployment, use a backend that issues short-lived tokens instead.
 - **Gemini 4 Live** accepted the session setup in a live check but did not return audio to this client; Gemini Live 1 does and is the default.
+- **Free-tier quotas** on Google's Gemini API vary by account and model (requests per minute and per day). When a limit is reached the panel says so; wait a moment, choose another model, or use another API key.
 - **Web pages can try to instruct the model** (prompt injection). The approval modes, the risky-action rule and the blocked-sites list limit what such text can cause, but Auto mode acts on any page without a prompt. Use Ask on sites that show other people's content, such as webmail.

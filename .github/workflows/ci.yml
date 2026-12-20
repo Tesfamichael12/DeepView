@@ -1,0 +1,44 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Check JavaScript syntax
+        run: |
+          for f in background.js permission.js sidepanel.js lib/*.js; do
+            node --input-type=module --check < "$f"
+          done
+          node --check test/live_check.mjs
+          node --check mcp/server.mjs
+
+      - name: Install test dependencies
+        run: |
+          python3 -m pip install playwright websockets
+          python3 -m playwright install chromium
+          sudo apt-get update && sudo apt-get install -y xvfb
+
+      - name: End-to-end tests
+        run: xvfb-run -a python3 test/run_tests.py
+
+      - name: MCP bridge check
+        run: xvfb-run -a python3 test/mcp_bridge_check.py
+
+      - name: Build extension zip
+        run: ./scripts/package.sh

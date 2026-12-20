@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Report a security vulnerability
+    url: https://github.com/Tesfamichael12/DeepView/security/advisories/new
+    about: Report security problems privately, not as a public issue.
+  - name: DeepView privacy policy
+    url: https://github.com/Tesfamichael12/DeepView/blob/main/PRIVACY.md
+    about: What DeepView sends to Google, and what it stores on your device.

@@ -1,0 +1,45 @@
+name: Feature request
+description: Suggest a new tool, setting or improvement
+labels: [enhancement]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What problem would this solve?
+      description: Describe the task or frustration, not only the solution.
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: What would you like DeepView to do?
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options:
+        - Voice / conversation
+        - Page reading and tools
+        - Safety, approvals and permissions
+        - Chat history and documents
+        - MCP bridge
+        - Settings and appearance
+        - Docs and store
+        - Other
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives considered (optional)
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Before submitting
+      options:
+        - label: I searched existing issues and this is not already requested
+          required: true
+        - label: This request keeps page content untrusted and safe by default (no bypassing approvals or the blocklist)
+          required: true
