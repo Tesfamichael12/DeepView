@@ -172,7 +172,7 @@ async def main():
         extension_id = worker.url.split("/")[2]
         await worker.evaluate(
             "(settings) => chrome.storage.local.set(settings)",
-            {"apiKey": "test-key", "endpoint": f"ws://127.0.0.1:{ws_port}", "mode": "observe", "vision": True},
+            {"apiKey": "test-key", "endpoint": f"ws://127.0.0.1:{ws_port}", "mode": "observe", "vision": True, "model": "gemini-3.8-live"},
         )
 
         fixture = await context.new_page()
@@ -305,6 +305,8 @@ async def main():
         refused, _ = await run_with_choice("click", {"ref": counter}, "deny")
         check("Ask mode: denied click does nothing", "declined" in refused.get("error", "") and await seen("document.getElementById('count').textContent") == "1", json.dumps(refused))
         await run_with_choice("click", {"ref": counter}, "site")
+        remembered = await panel.evaluate("() => chrome.storage.local.get('allowedSites').then((s) => s.allowedSites || [])")
+        check("'Always on this site' is saved for later sessions", "127.0.0.1" in remembered, json.dumps(remembered))
         again = await asyncio.wait_for(run("click", {"ref": counter}), 8)
         check("Ask mode: an allowed site is not asked about again", "result" in again and await seen("document.getElementById('count').textContent") == "3", json.dumps(again)[:200])
         danger = ref_of(outline, 'button "Delete account"')
@@ -315,7 +317,7 @@ async def main():
         check("Ask mode: password entry asks and is masked on the card", "password field" in card and "new-secret" not in card and await seen("document.getElementById('pw').value") == "new-secret", card)
 
         await set_mode("auto")
-        await panel.evaluate("() => deepview.runner.approvedSites.clear()")
+        await panel.evaluate("() => { deepview.runner.approvedSites.clear(); deepview.state.settings.allowedSites = []; }")
         cards_before = await panel.locator(".approval").count()
         auto = await asyncio.wait_for(run("click", {"ref": counter}), 8)
         check("Auto mode: acts without asking", "result" in auto and await seen("document.getElementById('count').textContent") == "4", json.dumps(auto)[:200])
@@ -617,7 +619,7 @@ async def main():
         check("typed message and tool row are shown", await panel.locator(".msg.user .text", has_text="what is on this page").count() == 1 and await panel.locator(".tool[data-state=done]").count() >= 1)
 
         await set_mode("ask")
-        await panel.evaluate("() => deepview.runner.approvedSites.clear()")
+        await panel.evaluate("() => { deepview.runner.approvedSites.clear(); deepview.state.settings.allowedSites = []; }")
         live_counter = ref_of(live_outline, 'button "Add to cart"')
         count_before = await seen("document.getElementById('count').textContent")
         await mock.send({"toolCall": {"functionCalls": [{"id": "call-2", "name": "click", "args": {"ref": live_counter}}]}})

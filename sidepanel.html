@@ -91,11 +91,27 @@
     </div>
   </footer>
 
+  <dialog id="welcome" aria-labelledby="welcomeTitle">
+    <h2 id="welcomeTitle">Welcome to DeepView</h2>
+    <p class="hint">Talk to your browser. DeepView reads the page you are on and can explain, review or act on it — with your own Gemini API key.</p>
+    <ol class="welcome-steps">
+      <li><b>Get a Gemini API key</b> at <a href="https://aistudio.google.com/apikey" target="_blank" rel="noreferrer">aistudio.google.com/apikey</a>.</li>
+      <li><b>Paste it in Settings</b> and click Save. Press <b>Test key</b> to check it.</li>
+      <li><b>Press Start</b> — the microphone is off unless you turn it on. You can type too.</li>
+    </ol>
+    <p class="hint">Your key stays in this browser profile and goes only to Google's Gemini API. Page text, screenshots and speech go only there too; nothing goes to the developer.</p>
+    <div class="dialog-actions">
+      <button type="button" id="welcomeSkip">Not now</button>
+      <button type="button" class="primary" id="welcomeStart">Open Settings</button>
+    </div>
+  </dialog>
+
   <dialog id="history" aria-labelledby="historyTitle">
     <h2 id="historyTitle">Chats</h2>
     <p class="hint" id="historyNote"></p>
     <div class="history-list" id="historyList"></div>
     <div class="dialog-actions">
+      <button type="button" id="exportChat">Export .md</button>
       <button type="button" id="historyClose">Close</button>
       <button type="button" class="primary" id="newChat">New chat</button>
     </div>
@@ -107,8 +123,12 @@
       <p class="hint" id="settingsNotice" hidden></p>
 
       <label for="apiKey">Gemini API key</label>
-      <input id="apiKey" type="password" autocomplete="off" spellcheck="false" placeholder="Paste your key">
+      <div class="model-row">
+        <input id="apiKey" type="password" autocomplete="off" spellcheck="false" placeholder="Paste your key">
+        <button type="button" id="testKey">Test key</button>
+      </div>
       <p class="hint">Stored only in this browser profile. Create one at <a href="https://aistudio.google.com/apikey" target="_blank" rel="noreferrer">aistudio.google.com/apikey</a>.</p>
+      <p class="hint" id="keyNote" hidden></p>
 
       <label for="model">Model</label>
       <div class="model-row">
@@ -166,6 +186,17 @@
         </span>
       </label>
 
+      <label class="check" for="realInput">
+        <input id="realInput" type="checkbox">
+        <span>Use real browser input for clicks and hover
+          <span class="hint">Lets DeepView click like a real mouse — opens file pickers and hover menus, which scripted clicks cannot. Chrome shows an “is debugging this browser” banner while it is in use. Off by default.</span>
+        </span>
+      </label>
+
+      <label for="allowlist">Sites where DeepView may act without asking</label>
+      <textarea id="allowlist" rows="2" spellcheck="false" placeholder="myschool.edu&#10;docs.google.com"></textarea>
+      <p class="hint">One domain per line. In Ask mode, ordinary actions on these sites run without asking; risky actions still ask.</p>
+
       <label for="blocklist">Sites DeepView must never read or touch</label>
       <textarea id="blocklist" rows="3" spellcheck="false" placeholder="mybank.com&#10;mail.example.com"></textarea>
       <p class="hint">One domain per line. Screenshots, reading and actions are all blocked there.</p>
@@ -193,7 +224,10 @@
         <input id="mcpPort" type="number" min="1024" max="65535" step="1">
         <label for="mcpToken">Pairing token</label>
         <input id="mcpToken" type="text" autocomplete="off" spellcheck="false" placeholder="Generated when you turn the bridge on">
-        <button type="button" id="copyMcp">Copy MCP config</button>
+        <div class="mcp-buttons">
+          <button type="button" id="copyMcp">Copy config (Claude, Cursor…)</button>
+          <button type="button" id="copyMcpOpencode">Copy config (opencode)</button>
+        </div>
         <p class="hint" id="mcpNote">Copy the config and give it to your agent to connect to the MCP.</p>
       </div>
 

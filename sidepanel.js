@@ -30,7 +30,7 @@ applyTheme(localStorage.getItem(THEME_KEY));
 
 const DEFAULTS = {
   apiKey: '',
-  model: 'gemini-3.8-live',
+  model: 'gemini-live-1',
   thinkingLevel: '', // '' means the model's default; see lib/models.js
   voice: 'Puck',
   mode: 'ask',
@@ -47,6 +47,9 @@ const DEFAULTS = {
   mcpBridge: false, // let a local MCP client drive the browser (mcp/server.mjs)
   mcpPort: 17373,
   mcpToken: '',
+  realInput: false, // real mouse input through chrome.debugger (optional permission)
+  allowedSites: [], // sites where Ask mode acts without asking (risky actions still ask)
+  onboardingSeen: false,
 };
 
 function modeHint() {
@@ -136,6 +139,7 @@ const runner = new ToolRunner({
   onPageChanged: () => vision.capture(),
   showDocument: addDocument,
   getDocuments: () => state.chat?.documents || [],
+  allowSite: (domain) => saveSettings({ allowedSites: [...new Set([...state.settings.allowedSites, domain])] }),
 });
 
 // ---- conversation log -------------------------------------------------
@@ -194,7 +198,11 @@ function addDocument(title, markdown, { persist = true } = {}) {
     copy.textContent = 'Copied';
     setTimeout(() => (copy.textContent = 'Copy'), 1400);
   });
-  head.append(send, copy);
+  const download = el('button', 'doc-copy doc-download', 'Download');
+  download.type = 'button';
+  download.title = 'Download as a Markdown file';
+  download.addEventListener('click', () => downloadText(`${title || 'deepview'}.md`, markdown));
+  head.append(send, copy, download);
   const body = el('div', 'doc-body');
   body.innerHTML = renderMarkdown(markdown); // sanitized in lib/markdown.js
   card.append(head, body);
@@ -317,7 +325,7 @@ function requestApproval(request, signal) {
     };
     addButton(request.risk ? 'Allow once' : 'Allow', 'allow', 'once', 'Allowed');
     if (request.canAllowSite && request.domain) {
-      addButton(`Always on ${request.domain}`, '', 'site', `Allowed on ${request.domain} until this panel closes`);
+      addButton(`Always on ${request.domain}`, '', 'site', `Allowed on ${request.domain} from now on`);
     }
     addButton('Deny', '', 'deny', 'Denied');
     card.append(buttons);
@@ -594,6 +602,24 @@ async function connect() {
   state.client = client;
 }
 
+// Turns Google's raw setup/connection errors into something a user can act on.
+function friendlyStartError(message, prefix = 'Could not start') {
+  const text = String(message || '');
+  if (/API key not valid|API_KEY_INVALID|permission denied|unauthori[sz]ed|\b401\b|\b403\b/i.test(text)) {
+    return 'Google rejected the API key. Check it in Settings → Gemini API key (use Test key).';
+  }
+  if (/quota|rate.?limit|resource exhausted|\b429\b|too many requests/i.test(text)) {
+    return "Google's limit for this key or model has been reached. Wait a moment, or pick another model in Settings.";
+  }
+  if (/not found|\b404\b|invalid model|not supported for this model|unknown model/i.test(text)) {
+    return 'That model is not available on your API key. Pick another model in Settings.';
+  }
+  if (/failed to fetch|network|offline|ENOTFOUND|ECONN|connection dropped|check your network/i.test(text)) {
+    return 'Could not reach Google. Check your internet connection and try again.';
+  }
+  return `${prefix}: ${text}`;
+}
+
 async function startSession() {
   if (state.active || state.connecting) return;
   if (!state.settings.apiKey) return openSettings('Add your Gemini API key to start a session.');
@@ -623,7 +649,7 @@ async function startSession() {
     }
     state.active = true;
   } catch (error) {
-    state.error = `Could not start: ${error.message}`;
+    state.error = friendlyStartError(error.message);
     trace('start failed', error.message);
     addNote(state.error, { tone: 'error' });
   } finally {
@@ -691,7 +717,7 @@ async function reconnect(reason) {
   }
   if (!state.active) return;
   stopSession();
-  state.error = `Disconnected: ${lastError}`;
+  state.error = friendlyStartError(lastError, 'Disconnected');
   addNote(state.error, { tone: 'error' });
   renderStatus();
 }
@@ -1278,24 +1304,41 @@ function stopBridge() {
   setBridgeNote('Bridge is off.');
 }
 
-async function copyMcpConfig() {
-  const config = {
+function mcpConfig(kind) {
+  const server = '/absolute/path/to/DeepView/mcp/server.mjs';
+  const token = state.settings.mcpToken || 'TURN_ON_THE_BRIDGE_FIRST';
+  const port = String(Number(state.settings.mcpPort) || DEFAULTS.mcpPort);
+  if (kind === 'opencode') {
+    return {
+      $schema: 'https://opencode.ai/config.json',
+      mcp: {
+        deepview: {
+          type: 'local',
+          command: ['node', server],
+          enabled: true,
+          environment: { DEEPVIEW_TOKEN: token, DEEPVIEW_PORT: port },
+        },
+      },
+    };
+  }
+  return {
     mcpServers: {
       deepview: {
         command: 'node',
-        args: ['/absolute/path/to/DeepView/mcp/server.mjs'],
-        env: {
-          DEEPVIEW_TOKEN: state.settings.mcpToken || 'TURN_ON_THE_BRIDGE_FIRST',
-          DEEPVIEW_PORT: String(Number(state.settings.mcpPort) || DEFAULTS.mcpPort),
-        },
+        args: [server],
+        env: { DEEPVIEW_TOKEN: token, DEEPVIEW_PORT: port },
       },
     },
   };
+}
+
+async function copyMcpConfig(kind = 'claude') {
+  const target = kind === 'opencode' ? 'opencode (add it under "mcp" in opencode.json)' : 'Claude Desktop / Cursor (mcpServers)';
   try {
-    await navigator.clipboard.writeText(JSON.stringify(config, null, 2));
-    setBridgeNote('Copied! Give this config to your agent to connect to DeepView — and replace the path to mcp/server.mjs with where DeepView is installed.');
+    await navigator.clipboard.writeText(JSON.stringify(mcpConfig(kind), null, 2));
+    setBridgeNote(`Copied the ${target} config. Give it to your agent and replace the path to mcp/server.mjs with where DeepView is installed.`);
   } catch {
-    setBridgeNote('Could not copy to the clipboard. Click Copy MCP config again.');
+    setBridgeNote('Could not copy to the clipboard. Click the copy button again.');
   }
 }
 
@@ -1518,6 +1561,79 @@ async function rereadDocument(title) {
   setAwaiting(true);
 }
 
+// ---- test key, export, welcome ----------------------------------------
+async function testKey() {
+  const key = $('apiKey').value.trim();
+  const note = (text, tone) => {
+    $('keyNote').textContent = text;
+    $('keyNote').hidden = !text;
+    if (tone) $('keyNote').dataset.tone = tone;
+    else delete $('keyNote').dataset.tone;
+  };
+  if (!key) return note('Paste a key first — create one at aistudio.google.com/apikey.', 'bad');
+  note('Checking the key with Google…');
+  try {
+    const response = await fetch(`https://generativelanguage.googleapis.com/v1beta/models?key=${encodeURIComponent(key)}&pageSize=1000`);
+    if (!response.ok) {
+      const text = await response.text().catch(() => '');
+      if (response.status === 400 || response.status === 403 || /API_KEY_INVALID|API key not valid/i.test(text)) {
+        return note('Google rejected this key. Check that it was copied fully.', 'bad');
+      }
+      if (response.status === 429) return note('The key is valid, but its limit is reached right now. Try again shortly.', 'bad');
+      return note(`Google answered ${response.status}. Try again in a moment.`, 'bad');
+    }
+    const data = await response.json();
+    const live = liveModelsFrom(data.models);
+    trace('key test passed', `${live.length} Live models`);
+    note(`Key works${live.length ? ` — ${live.length} Live models available` : ''}. Remember to click Save.`, 'ok');
+  } catch {
+    note('Could not reach Google. Check your internet connection and try again.', 'bad');
+  }
+}
+
+function downloadText(filename, text) {
+  const safe = String(filename || 'deepview').replace(/[\\/:*?"<>|]+/g, ' ').trim() || 'deepview';
+  const url = URL.createObjectURL(new Blob([text], { type: 'text/markdown;charset=utf-8' }));
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = safe.endsWith('.md') ? safe : `${safe}.md`;
+  document.body.append(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 2000);
+}
+
+function exportChatMarkdown(chat) {
+  const lines = [`# ${chat.title || 'DeepView chat'}`, '', `_${new Date(chat.createdAt || chat.updatedAt || Date.now()).toLocaleString()}_`, ''];
+  for (const turn of chat.turns || []) {
+    lines.push(`## ${turn.role === 'user' ? 'You' : 'DeepView'}`, '', turn.text, '');
+  }
+  for (const doc of chat.documents || []) {
+    lines.push(`## Document: ${doc.title || 'Untitled'}`, '', doc.markdown, '');
+  }
+  return lines.join('\n').trim() + '\n';
+}
+
+function exportCurrentChat() {
+  if (!state.chat || (!state.chat.turns.length && !state.chat.documents.length)) {
+    $('historyNote').textContent = 'There is nothing to export in this chat yet.';
+    return;
+  }
+  downloadText(`${titleFrom(state.chat.title || 'deepview-chat') || 'deepview-chat'}.md`, exportChatMarkdown(state.chat));
+  $('historyNote').textContent = 'Chat exported as a Markdown file.';
+}
+
+function showWelcome() {
+  if ($('welcome').open) return;
+  $('welcome').showModal();
+}
+
+async function closeWelcome(openSettingsAfter) {
+  await saveSettings({ onboardingSeen: true });
+  $('welcome').close();
+  if (openSettingsAfter) openSettings('Add your Gemini API key to get started.');
+}
+
 // ---- settings ---------------------------------------------------------
 // The model menu: the built-in list, then any Live models "Check for new
 // models" found for the user's key, then a free-text "Other…".
@@ -1615,19 +1731,22 @@ function openSettings(notice = '') {
   $('themeNote').hidden = true;
   $('confirmRisky').checked = s.confirmRisky;
   $('autoContext').checked = s.autoContext;
+  $('realInput').checked = s.realInput;
   $('historyOn').checked = s.history;
   $('mcpBridge').checked = s.mcpBridge;
   $('mcpPort').value = s.mcpPort;
   $('mcpToken').value = s.mcpToken;
   $('mcpRow').hidden = !s.mcpBridge;
   setBridgeNote(bridgeNote());
+  $('allowlist').value = s.allowedSites.join('\n');
   $('blocklist').value = s.blocklist.join('\n');
+  $('keyNote').hidden = true;
   $('settingsNotice').textContent = notice;
   $('settingsNotice').hidden = !notice;
   if (!$('settings').open) $('settings').showModal();
 }
 
-function parseBlocklist(text) {
+function parseHostList(text) {
   const hosts = text
     .split(/[\n,]+/)
     .map((line) => line.trim().toLowerCase().replace(/^https?:\/\//, '').replace(/[/:?#].*$/, '').replace(/^www\./, ''))
@@ -1655,7 +1774,9 @@ async function onSettingsSubmit() {
     mcpBridge: $('mcpBridge').checked,
     mcpPort: Number($('mcpPort').value) || DEFAULTS.mcpPort,
     mcpToken: $('mcpToken').value.trim() || state.settings.mcpToken,
-    blocklist: parseBlocklist($('blocklist').value),
+    realInput: $('realInput').checked,
+    allowedSites: parseHostList($('allowlist').value),
+    blocklist: parseHostList($('blocklist').value),
   });
   applyTheme(state.settings.theme);
   renderModes();
@@ -1778,7 +1899,19 @@ function wire() {
   $('customModel').addEventListener('input', syncThinkingRow);
   $('refreshModels').addEventListener('click', refreshModels);
   $('mcpBridge').addEventListener('change', () => ($('mcpRow').hidden = !$('mcpBridge').checked));
-  $('copyMcp').addEventListener('click', copyMcpConfig);
+  $('copyMcp').addEventListener('click', () => copyMcpConfig('claude'));
+  $('copyMcpOpencode').addEventListener('click', () => copyMcpConfig('opencode'));
+  $('testKey').addEventListener('click', testKey);
+  $('realInput').addEventListener('change', async () => {
+    if (!$('realInput').checked) return;
+    // Optional permissions must be asked for from a click like this one.
+    const granted = await chrome.permissions.request({ permissions: ['debugger'] }).catch(() => false);
+    if (!granted) {
+      $('realInput').checked = false;
+      $('settingsNotice').textContent = 'Chrome did not allow real browser input, so it stays off.';
+      $('settingsNotice').hidden = false;
+    }
+  });
 
   // ---- chats ----
   $('historyBtn').addEventListener('click', openHistory);
@@ -1796,6 +1929,7 @@ function wire() {
     else if (cancel) openHistory();
   });
   $('clearHistory').addEventListener('click', clearHistory);
+  $('exportChat').addEventListener('click', exportCurrentChat);
   $('tabIcon').addEventListener('error', () => ($('tabIcon').hidden = true));
 
   chrome.tabs.onActivated.addListener(() => {
@@ -1813,6 +1947,8 @@ function wire() {
     schedulePageContext(1500);
     setTimeout(() => schedulePageContext(0), 6000);
   });
+  $('welcomeStart').addEventListener('click', () => closeWelcome(true));
+  $('welcomeSkip').addEventListener('click', () => closeWelcome(false));
   chrome.runtime.onMessage.addListener((message) => {
     if (message?.type === 'deepview:mic-granted') startMic();
   });
@@ -1849,7 +1985,10 @@ async function init() {
       renderChat(chat);
     }
   }
-  if (!state.settings.apiKey) openSettings('Add your Gemini API key to get started.');
+  if (!state.settings.apiKey) {
+    if (!state.settings.onboardingSeen) showWelcome();
+    else openSettings('Add your Gemini API key to get started.');
+  }
 }
 
 // Handle for debugging from the panel's DevTools console, and for the tests.
@@ -1872,6 +2011,11 @@ const debugState = new Proxy(state, {
   get(target, prop) { return prop === 'settings' ? settingsView(target.settings) : target[prop]; },
   set(target, prop, value) { if (prop !== 'settings') target[prop] = value; return true; },
 });
-globalThis.deepview = { state: debugState, runner, vision, pushPageContext, diag, timing, history, openChat, newChat, bridge };
+// The handle is for the panel's own tests and ?debug=1; a normal panel does
+// not expose internals to its console.
+const params = new URLSearchParams(location.search);
+if (params.has('tab') || params.get('debug') === '1') {
+  globalThis.deepview = { state: debugState, runner, vision, pushPageContext, diag, timing, history, openChat, newChat, bridge };
+}
 
 init();

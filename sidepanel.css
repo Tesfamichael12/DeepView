@@ -661,16 +661,33 @@ a { color: var(--point); }
 
 #mcpRow { margin-top: 6px; }
 
-#copyMcp {
-  justify-self: start;
+.mcp-buttons { display: flex; flex-wrap: wrap; gap: 6px; }
+
+.mcp-buttons button {
   height: 32px;
-  padding: 0 13px;
+  padding: 0 11px;
   border: 1px solid var(--line);
   border-radius: 9px;
   background: var(--bg);
+  font-size: 12.5px;
 }
 
-#copyMcp:hover { background: var(--surface); }
+.mcp-buttons button:hover { background: var(--surface); }
+
+.welcome-steps {
+  margin: 10px 0;
+  padding-left: 20px;
+  display: grid;
+  gap: 6px;
+  font-size: 13px;
+}
+
+.welcome-steps li::marker { color: var(--act); font-weight: 650; }
+
+#keyNote[data-tone="bad"] { color: var(--bad); }
+#keyNote[data-tone="ok"] { color: var(--ok); }
+
+.model-row input { flex: 1; min-width: 0; }
 
 #history[open] {
   display: flex;
