@@ -13,12 +13,13 @@ git push -u origin main
 git tag v1.2.0 && git push --tags
 ```
 
-## 2. Host the privacy policy
+## 2. Privacy policy URL
 
-Chrome Web Store and Edge Add-ons require a public URL. The simplest is a GitHub Pages page or a public repo file:
+The public repo already hosts it, and the extension links to it from the welcome screen and Settings:
 
-- Publish `PRIVACY.md` (e.g. GitHub Pages, or a public GitHub URL).
-- Paste that URL into both store listings.
+`https://github.com/Tesfamichael12/DeepView/blob/main/PRIVACY.md`
+
+Paste that URL into the privacy-policy field of both store listings.
 
 ## 3. Store listing
 

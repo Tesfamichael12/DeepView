@@ -63,7 +63,7 @@ No remote code is loaded: all scripts and libraries are bundled. There are no an
 - **User messages and documents** — what the user says or types and what Gemini answers; chat history is stored locally on the device and can be turned off or cleared.
 - **No sale of data, no advertising, no developer collection.**
 
-Privacy policy: host `PRIVACY.md` at a public URL and paste that URL into the store form.
+Privacy policy URL (paste into the store form): https://github.com/Tesfamichael12/DeepView/blob/main/PRIVACY.md
 
 ## Store assets (in this folder)
 

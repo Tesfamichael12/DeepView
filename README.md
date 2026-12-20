@@ -10,7 +10,7 @@ A Chrome side-panel assistant built on the Gemini Live API. You talk to it (or t
 - **Be driven by other AI apps**: a local MCP server lets Claude Desktop, Cursor, opencode and similar clients use the same browser tools (see below).
 - **Point** at things: it can outline an element on the page to show you where something is.
 
-It runs in Chrome and Microsoft Edge. You provide your own Gemini API key, and DeepView talks to nothing else. See [PRIVACY.md](PRIVACY.md).
+It runs in Chrome and Microsoft Edge. You provide your own Gemini API key, and DeepView talks to nothing else. See the [privacy policy](https://github.com/Tesfamichael12/DeepView/blob/main/PRIVACY.md).
 
 ## Setup
 
